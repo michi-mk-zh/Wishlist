@@ -26,7 +26,7 @@ def load_savings(path):
 def save_items(path, items):
     """Schreibt alle Items in die CSV-Datei (überschreibt sie komplett)."""
     with open(path, "w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["item", "price", "priority", "bought"])
+        writer = csv.DictWriter(f, fieldnames=["id", "item", "price", "priority", "bought", "note"])
         writer.writeheader()
         for item in items:
             writer.writerow(item.to_row())
@@ -56,11 +56,28 @@ def missing(items, savings):
     return open_total(items) - balance(savings)
 
 
-def mark_bought(items, savings, name):
+def mark_bought(items, savings, item_id):
+    """Markiert einen Wunsch als gekauft und trägt die Ausgabe ins Kassenbuch ein."""
     for item in items:
-        if item.name == name and not item.bought:
+        if item.id == item_id and not item.bought:
             item.bought = True
-            savings.append(Saving(date.today(), -item.price, 'bought', item.name))
+            savings.append(Saving(date.today(), -item.price, "bought", item.name))
+            return True
+    return False
+
+
+def add_item(items, name, price, priority, note=""):
+    """Fügt einen neuen, noch nicht gekauften Wunsch hinzu und gibt seine ID zurück."""
+    new_id = max((item.id for item in items), default=0) + 1
+    items.append(Item(id=new_id, name=name, price=price, priority=priority, bought=False, note=note))
+    return new_id
+
+
+def delete_item(items, item_id):
+    """Löscht den Wunsch mit dieser ID. Gibt False zurück, wenn es ihn nicht gibt."""
+    for item in items:
+        if item.id == item_id:
+            items.remove(item)
             return True
     return False
 
@@ -69,14 +86,11 @@ if __name__ == "__main__":
     items = load_items("items.csv")
     savings = load_savings("savings.csv")
 
-    if mark_bought(items, savings, "Helmet"):
-        save_items("items.csv", items)
-        save_savings("savings.csv", savings)
-        print("Helmet gekauft!")
+    mama_id = add_item(items, "Flowers", 12.0, 1, "für Mama")
+    gf_id = add_item(items, "Flowers", 15.0, 1, "für Freundin")
+    print(f"Neue IDs: {mama_id} und {gf_id}")
+
+    delete_item(items, mama_id)
 
     for item in items:
         print(item)
-
-    print(f"Kontostand:      {balance(savings):.2f} CHF")
-    print(f"Offene Wünsche:  {open_total(items):.2f} CHF")
-    print(f"Fehlt noch:      {missing(items, savings):.2f} CHF")
