@@ -1,0 +1,55 @@
+from dataclasses import dataclass
+from datetime import date
+
+
+@dataclass
+class Item:
+    """Ein Wunsch aus items.csv."""
+    name: str
+    price: float
+    priority: int  # 1 = am wichtigsten
+    bought: bool
+
+    @classmethod
+    def from_row(cls, row):
+        """Macht aus einer CSV-Zeile (Dictionary mit Text) ein Item."""
+        return cls(
+            name=row["item"],
+            price=float(row["price"]),
+            priority=int(row["priority"]),
+            bought=row["bought"] == "yes",
+        )
+
+    def to_row(self):
+        """Macht aus dem Item wieder eine CSV-Zeile (Dictionary mit Text)."""
+        return {
+            "item": self.name,
+            "price": f"{self.price:.2f}",
+            "priority": str(self.priority),
+            "bought": "yes" if self.bought else "no",
+        }
+
+
+@dataclass
+class Saving:
+    date: date
+    amount: float
+    source: str
+    note: str
+
+    @classmethod
+    def from_row(cls, row):
+        return cls(
+            date=date.fromisoformat(row["date"]),
+            amount=float(row['amount']),
+            source=row['source'],
+            note=row['note']
+        )
+
+    def to_row(self):
+        return {
+            "date": self.date.isoformat(),
+            "amount": f"{self.amount:.2f}",
+            "source": self.source,
+            "note": self.note
+        }
