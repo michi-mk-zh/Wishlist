@@ -1,4 +1,5 @@
 import csv
+from datetime import date
 
 from models import Item, Saving
 
@@ -12,6 +13,7 @@ def load_rows(path):
         print(f"Datei nicht gefunden: {path}")
         return []
 
+
 def load_items(path):
     return [Item.from_row(row) for row in load_rows(path)]
 
@@ -19,6 +21,7 @@ def load_items(path):
 def load_savings(path):
     """Liest savings.csv und gibt eine Liste von Saving-Objekten zurück."""
     return [Saving.from_row(row) for row in load_rows(path)]
+
 
 def save_items(path, items):
     """Schreibt alle Items in die CSV-Datei (überschreibt sie komplett)."""
@@ -28,6 +31,7 @@ def save_items(path, items):
         for item in items:
             writer.writerow(item.to_row())
 
+
 def save_savings(path, savings):
     """Schreibt alle Saving in die CSV-Datei (überschreibt sie komplett)."""
     with open(path, "w", encoding="utf-8", newline="") as f:
@@ -35,6 +39,7 @@ def save_savings(path, savings):
         writer.writeheader()
         for saving in savings:
             writer.writerow(saving.to_row())
+
 
 def balance(savings):
     """Summe aller Ein- und Ausgaben."""
@@ -51,10 +56,23 @@ def missing(items, savings):
     return open_total(items) - balance(savings)
 
 
+def mark_bought(items, savings, name):
+    for item in items:
+        if item.name == name and not item.bought:
+            item.bought = True
+            savings.append(Saving(date.today(), -item.price, 'bought', item.name))
+            return True
+    return False
+
 
 if __name__ == "__main__":
     items = load_items("items.csv")
     savings = load_savings("savings.csv")
+
+    if mark_bought(items, savings, "Helmet"):
+        save_items("items.csv", items)
+        save_savings("savings.csv", savings)
+        print("Helmet gekauft!")
 
     for item in items:
         print(item)
