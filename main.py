@@ -1,4 +1,5 @@
 import csv
+import datetime
 from datetime import date
 
 from models import Item, Saving
@@ -80,6 +81,9 @@ def delete_item(items, item_id):
             items.remove(item)
             return True
     return False
+
+def add_saving(savings, amount, source, note):
+    savings.append(Saving(date=date.today(),amount=amount, source=source, note=""))
 
 
 if __name__ == "__main__":
