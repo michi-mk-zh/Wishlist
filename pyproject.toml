@@ -1,0 +1,9 @@
+[project]
+name = "wishlist"
+version = "0.1.0"
+description = "Wunschliste mit Spar-Kassenbuch"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+# Damit die Tests "from wishlist ..." importieren können
+pythonpath = ["."]
