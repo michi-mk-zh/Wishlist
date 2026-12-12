@@ -5,7 +5,6 @@ import customtkinter as ctk
 from .logic import balance, missing, open_total, sort_items
 from .storage import load_items, load_savings
 
-
 class WishlistApp(ctk.CTk):
     """Das Hauptfenster der Wunschliste."""
 
@@ -20,17 +19,42 @@ class WishlistApp(ctk.CTk):
 
         # Fenster einrichten
         self.title("Wishlist")
-        self.geometry("700x450")
+        self.geometry("1100x700")
 
-        # Übersicht oben: drei Beschriftungen (Labels)
-        self.balance_label = ctk.CTkLabel(self, font=ctk.CTkFont(size=16))
-        self.balance_label.pack(pady=(20, 4))
+        # Obere Leiste: unsichtbarer Kasten für die drei Boxen
+        self.top_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.top_frame.pack(fill="x", padx=20, pady=(20, 0))
 
-        self.open_label = ctk.CTkLabel(self, font=ctk.CTkFont(size=16))
-        self.open_label.pack(pady=4)
+        # Box 1: Kontostand
+        self.balance_box = ctk.CTkFrame(self.top_frame)
+        self.balance_box.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self.balance_label = ctk.CTkLabel(self.balance_box, font=ctk.CTkFont(size=16))
+        self.balance_label.pack(padx=20, pady=20)
 
-        self.missing_label = ctk.CTkLabel(self, font=ctk.CTkFont(size=16, weight="bold"))
-        self.missing_label.pack(pady=4)
+        # Box 2: Offene Wünsche
+        self.open_box = ctk.CTkFrame(self.top_frame)
+        self.open_box.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self.open_label = ctk.CTkLabel(self.open_box, font=ctk.CTkFont(size=16))
+        self.open_label.pack(padx=20, pady=20)
+
+        # Box 3: Fehlt noch
+        self.missing_box = ctk.CTkFrame(self.top_frame)
+        self.missing_box.pack(side="left", fill="x", expand=True, padx=0)
+        self.missing_label = ctk.CTkLabel(self.missing_box, font=ctk.CTkFont(size=16, weight="bold"))
+        self.missing_label.pack(padx=20, pady=20)
+
+        # Hauptbereich: links die Liste, rechts die Seitenleiste
+        self.main_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.main_frame.pack(fill="both", expand=True, padx=20, pady=20)
+
+        self.left_frame = ctk.CTkFrame(self.main_frame)
+        self.left_frame.pack(side="left", fill="both", expand=True, padx=(0, 10))
+
+        self.right_frame = ctk.CTkFrame(self.main_frame)
+        self.right_frame.pack(side="right", fill="y")
+
+        placeholder = ctk.CTkLabel(self.right_frame, text="Hier kommt später das Formular hin")
+        placeholder.pack(padx=20, pady=20)
 
         # Tabelle mit allen Wünschen
         scale = ctk.ScalingTracker.get_widget_scaling(self)  # z.B. 1.5 bei 150 % Windows-Skalierung
@@ -39,7 +63,7 @@ class WishlistApp(ctk.CTk):
         style.configure("Treeview.Heading", font=("Segoe UI", -int(14 * scale), "bold"))
 
         columns = ("name", "price", "priority", "note")
-        self.table = ttk.Treeview(self, columns=columns, show="headings", height=10)
+        self.table = ttk.Treeview(self.left_frame, columns=columns, show="headings", height=10)
         self.table.heading("name", text="Wunsch")
         self.table.heading("price", text="Preis (CHF)")
         self.table.heading("priority", text="Priorität")
