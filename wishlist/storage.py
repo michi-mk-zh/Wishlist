@@ -1,4 +1,5 @@
 import csv
+import shutil
 
 from .models import Item, Saving
 
@@ -39,3 +40,19 @@ def save_savings(path, savings):
         writer.writeheader()
         for saving in savings:
             writer.writerow(saving.to_row())
+
+
+def prepare_data_dir(data_dir, starter_dir=None):
+    """Legt den Datenordner an, falls es ihn noch nicht gibt.
+
+    Fehlt dort items.csv oder savings.csv, wird sie aus starter_dir kopiert (falls vorhanden).
+    Bestehende Dateien werden nie überschrieben.
+    """
+    data_dir.mkdir(parents=True, exist_ok=True)
+    if starter_dir is not None:
+        for name in ("items.csv", "savings.csv"):
+            target = data_dir / name
+            source = starter_dir / name
+            if not target.exists() and source.exists():
+                shutil.copyfile(source, target)  # nur der Inhalt, keine Dateirechte
+    return data_dir

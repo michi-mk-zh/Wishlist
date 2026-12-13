@@ -12,10 +12,13 @@ from wishlist.logic import (
     add_saving,
     balance,
     delete_item,
+    edit_item,
     mark_bought,
     missing,
     open_total,
+    search_items,
     sort_items,
+    unmark_bought,
 )
 from wishlist.models import Item, Saving
 
@@ -35,6 +38,11 @@ def make_savings():
         Saving(date=date(2026, 10, 5), amount=20.0, source="pocket money"),
         Saving(date=date(2026, 10, 15), amount=-10.0, source="spent"),
     ]
+
+
+def make_rich_savings():
+    """Wie make_savings, aber mit genug Geld für das Bike (Kontostand 310)."""
+    return make_savings() + [Saving(date=date(2026, 11, 1), amount=300.0, source="gift")]
 
 
 # ---------- Tests ----------
@@ -104,19 +112,27 @@ def test_delete_item_unknown_id_returns_false():
 
 def test_mark_bought_adds_negative_saving():
     items = make_items()
-    savings = make_savings()
+    savings = make_rich_savings()
     response = mark_bought(items, savings, 1)
     assert response == True
     assert savings[-1].amount == -250
     assert items[0].bought == True
-    assert len(savings) == 3
+    assert len(savings) == 4
 
 def test_mark_bought_twice_returns_false():
     items = make_items()
-    savings = make_savings()
+    savings = make_rich_savings()
     mark_bought(items, savings, 1)
     assert mark_bought(items, savings, 1) == False
-    assert len(savings) == 3
+    assert len(savings) == 4
+
+def test_mark_bought_not_enough_money_raises():
+    items = make_items()
+    savings = make_savings()                 # nur 10 CHF, Bike kostet 250
+    with pytest.raises(ValueError):
+        mark_bought(items, savings, 1)
+    assert items[0].bought is False          # nichts hat sich verändert
+    assert len(savings) == 2
 
 def test_add_saving_rejects_zero():
     savings = make_savings()
@@ -131,3 +147,69 @@ def test_sort_items_by_priority():
     ]
     sorted_items = sort_items(items)
     assert [item.priority for item in sorted_items] == [1,2,3]
+
+
+# ---------- Rückgängig, Bearbeiten, Suchen ----------
+
+def test_unmark_bought_restores_item_and_balance():
+    items = make_items()
+    savings = make_rich_savings()
+    mark_bought(items, savings, 1)           # Bike kaufen: -250
+
+    result = unmark_bought(items, savings, 1)
+
+    assert result is True
+    assert items[0].bought is False
+    assert len(savings) == 3                 # die Ausgabe ist wieder weg
+    assert balance(savings) == 310.0
+
+
+def test_unmark_bought_not_bought_returns_false():
+    items = make_items()
+    savings = make_savings()
+
+    assert unmark_bought(items, savings, 1) is False   # Bike ist gar nicht gekauft
+    assert len(savings) == 2
+
+
+def test_edit_item_changes_fields():
+    items = make_items()
+
+    result = edit_item(items, 1, "Mountainbike", "299,90", 2, "rot")
+
+    assert result is True
+    assert items[0].name == "Mountainbike"
+    assert items[0].price == 299.9
+    assert items[0].priority == 2
+    assert items[0].note == "rot"
+
+
+def test_edit_item_rejects_empty_name():
+    with pytest.raises(ValueError):
+        edit_item(make_items(), 1, "", 10, 1)
+
+
+def test_edit_item_unknown_id_returns_false():
+    assert edit_item(make_items(), 99, "X", 10, 1) is False
+
+
+def test_search_items_finds_name_and_note_ignoring_case():
+    items = make_items()
+    items[1].note = "für Mama"
+
+    assert [i.name for i in search_items(items, "bike")] == ["Bike"]
+    assert [i.name for i in search_items(items, "MAMA")] == ["Helmet"]
+    assert len(search_items(items, "  ")) == 2
+
+
+def test_add_saving_expense_bigger_than_balance_raises():
+    savings = make_savings()                 # Kontostand 10
+    with pytest.raises(ValueError):
+        add_saving(savings, -11, "spent")
+    assert len(savings) == 2
+
+
+def test_add_saving_expense_exactly_balance_is_ok():
+    savings = make_savings()
+    add_saving(savings, -10, "spent")
+    assert balance(savings) == 0.0

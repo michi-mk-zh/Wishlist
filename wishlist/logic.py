@@ -78,23 +78,79 @@ def delete_item(items, item_id):
 
 
 def mark_bought(items, savings, item_id):
-    """Markiert einen Wunsch als gekauft und trägt die Ausgabe ins Kassenbuch ein."""
+    """Markiert einen Wunsch als gekauft und trägt die Ausgabe ins Kassenbuch ein.
+
+    Wirft einen ValueError, wenn das Geld nicht reicht (der Kontostand darf nie negativ werden).
+    """
     for item in items:
         if item.id == item_id and not item.bought:
+            money = round(balance(savings), 2)
+            if item.price > money:
+                raise ValueError(f"Dafür reicht das Geld nicht: Es fehlen noch {item.price - money:.2f} CHF.")
             item.bought = True
             savings.append(Saving(date.today(), -item.price, "bought", item.name))
             return True
     return False
 
 
+def unmark_bought(items, savings, item_id):
+    """Macht einen Kauf rückgängig: Wunsch wieder offen, Ausgabe aus dem Kassenbuch entfernt.
+
+    Gibt False zurück, wenn es den Wunsch nicht gibt oder er gar nicht gekauft ist.
+    """
+    for item in items:
+        if item.id == item_id and item.bought:
+            item.bought = False
+            # Die passende Ausgabe suchen – von hinten, damit die neueste gefunden wird
+            for saving in reversed(savings):
+                if saving.source == "bought" and saving.note == item.name and saving.amount == -item.price:
+                    savings.remove(saving)
+                    break
+            return True
+    return False
+
+
+def edit_item(items, item_id, name, price, priority, note=""):
+    """Ändert Name, Preis, Priorität und Notiz eines Wunsches.
+
+    Gibt False zurück, wenn es den Wunsch nicht gibt.
+    Wirft einen ValueError, wenn eine Eingabe ungültig ist.
+    """
+    name = check_text(name, "Name")
+    price = to_number(price, "Preis")
+    if price <= 0:
+        raise ValueError("Preis muss grösser als 0 sein.")
+    priority = check_priority(priority)
+
+    for item in items:
+        if item.id == item_id:
+            item.name = name
+            item.price = price
+            item.priority = priority
+            item.note = str(note).strip()
+            return True
+    return False
+
+
+def search_items(items, text):
+    """Gibt nur die Wünsche zurück, deren Name oder Notiz den Suchtext enthält (Gross/klein egal)."""
+    text = text.strip().lower()
+    if not text:
+        return list(items)
+    return [item for item in items if text in item.name.lower() or text in item.note.lower()]
+
+
 def add_saving(savings, amount, source, note=""):
     """Trägt eine Einzahlung (positiv) oder Ausgabe (negativ) mit heutigem Datum ein.
 
-    Wirft einen ValueError, wenn eine Eingabe ungültig ist.
+    Wirft einen ValueError, wenn eine Eingabe ungültig ist oder der Kontostand negativ würde.
     """
     amount = to_number(amount, "Betrag")
     if amount == 0:
         raise ValueError("Betrag darf nicht 0 sein.")
+    money = round(balance(savings), 2)
+    if amount < 0 and -amount > money:
+        raise ValueError(f"So viel Geld ist nicht da: Der Kontostand ist {money:.2f} CHF.")
     source = check_text(source, "Quelle")
 
     savings.append(Saving(date=date.today(), amount=amount, source=source, note=str(note).strip()))

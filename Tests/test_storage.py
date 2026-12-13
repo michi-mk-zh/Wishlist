@@ -6,7 +6,7 @@ So schreiben die Tests nie in deine echten CSV-Dateien.
 from datetime import date
 
 from wishlist.models import Item, Saving
-from wishlist.storage import load_items, load_savings, save_items, save_savings
+from wishlist.storage import load_items, load_savings, prepare_data_dir, save_items, save_savings
 
 
 def test_save_and_load_items_gives_same_items(tmp_path):
@@ -32,3 +32,29 @@ def test_save_and_load_savings_gives_same_savings(tmp_path):
     save_savings(path, savings)
 
     assert load_savings(path) == savings
+
+
+def test_prepare_data_dir_creates_folder_and_copies_starter_files(tmp_path):
+    starter = tmp_path / "starter"
+    starter.mkdir()
+    (starter / "items.csv").write_text("id,item,price,priority,bought,note\n", encoding="utf-8")
+    data_dir = tmp_path / "neu" / ".wishlist"
+
+    prepare_data_dir(data_dir, starter)
+
+    assert data_dir.is_dir()
+    assert (data_dir / "items.csv").exists()
+    assert not (data_dir / "savings.csv").exists()   # gab es im Starter-Ordner nicht
+
+
+def test_prepare_data_dir_never_overwrites_existing_files(tmp_path):
+    starter = tmp_path / "starter"
+    starter.mkdir()
+    (starter / "items.csv").write_text("alt", encoding="utf-8")
+    data_dir = tmp_path / ".wishlist"
+    data_dir.mkdir()
+    (data_dir / "items.csv").write_text("meine Daten", encoding="utf-8")
+
+    prepare_data_dir(data_dir, starter)
+
+    assert (data_dir / "items.csv").read_text(encoding="utf-8") == "meine Daten"
