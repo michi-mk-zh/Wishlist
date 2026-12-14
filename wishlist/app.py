@@ -70,6 +70,7 @@ class WishlistApp(ctk.CTk):
         self.build_list(self.left_frame)
         self.build_sidebar(self.right_frame)
 
+
         self.refresh()
 
     # ---------- Aufbau: Übersicht oben ----------
@@ -235,6 +236,10 @@ class WishlistApp(ctk.CTk):
         self.note_entry = self.make_field(add_tab, "Notiz (optional)", "z.B. für Mama")
         ctk.CTkButton(add_tab, text="Hinzufügen", command=self.on_add_item, height=40).pack(fill="x", padx=10, pady=(18, 10))
 
+        # Enter in einem dieser Felder = Wunsch hinzufügen
+        for entry in (self.name_entry, self.price_entry, self.note_entry):
+            entry.bind("<Return>", lambda event: self.on_add_item())
+
         # --- Tab 2: Geld erfassen ---
         self.money_type = ctk.CTkSegmentedButton(money_tab, values=["Einnahme", "Ausgabe"])
         self.money_type.set("Einnahme")
@@ -244,6 +249,10 @@ class WishlistApp(ctk.CTk):
         self.source_entry = self.make_field(money_tab, "Quelle", "z.B. pocket money")
         self.money_note_entry = self.make_field(money_tab, "Notiz (optional)", "z.B. weekly")
         ctk.CTkButton(money_tab, text="Eintragen", command=self.on_add_money, height=40).pack(fill="x", padx=10, pady=(18, 10))
+
+        # Enter in einem dieser Felder = Geld eintragen
+        for entry in (self.amount_entry, self.source_entry, self.money_note_entry):
+            entry.bind("<Return>", lambda event: self.on_add_money())
 
         # --- Tab 3: Kassenbuch (alle Ein- und Ausgaben, neueste zuerst) ---
         scale = ctk.ScalingTracker.get_widget_scaling(self)
@@ -522,6 +531,11 @@ class EditDialog(ctk.CTkToplevel):
         ctk.CTkButton(buttons, text="Speichern", command=self.on_save, height=40).pack(side="left", expand=True, fill="x", padx=(0, 6))
         ctk.CTkButton(buttons, text="Abbrechen", command=self.destroy, height=40,
                       fg_color="#3a3a3a", hover_color="#474747").pack(side="left", expand=True, fill="x", padx=(6, 0))
+
+        # Enter speichert, Esc schliesst das Fenster
+        for entry in (self.name_entry, self.price_entry, self.note_entry):
+            entry.bind("<Return>", lambda event: self.on_save())
+        self.bind("<Escape>", lambda event: self.destroy())
 
         # Erst wenn das Fenster sichtbar ist, kann es alle Klicks für sich beanspruchen
         self.after(150, self.make_modal)
