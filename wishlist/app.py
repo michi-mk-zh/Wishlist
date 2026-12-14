@@ -183,6 +183,8 @@ class WishlistApp(ctk.CTk):
         self.table.column("price", width=int(110 * scale), anchor="e", stretch=False)
         self.table.column("note", width=int(200 * scale))
         self.table.tag_configure("bought", foreground=BOUGHT_TEXT)
+        self.table.tag_configure("even", background="#2b2b2b")
+        self.table.tag_configure("odd", background="#323232")
         self.table.bind("<<TreeviewSelect>>", lambda event: self.update_buttons())
         self.table.bind("<Double-1>", lambda event: self.on_edit())  # Doppelklick = bearbeiten
 
@@ -254,6 +256,8 @@ class WishlistApp(ctk.CTk):
         self.ledger.column("text", width=int(160 * scale))
         self.ledger.tag_configure("income", foreground=GREEN)
         self.ledger.tag_configure("expense", foreground=ORANGE)
+        self.ledger.tag_configure("even", background="#2b2b2b")
+        self.ledger.tag_configure("odd", background="#323232")
         self.ledger.pack(fill="both", expand=True, padx=4, pady=4)
 
     def make_field(self, parent, label, placeholder):
@@ -316,9 +320,11 @@ class WishlistApp(ctk.CTk):
             self.table.heading(key, text=text + arrow)
 
         self.table.delete(*self.table.get_children())
-        for item in self.visible_items():
+        for number, item in enumerate(self.visible_items()):
             name = item.name + ("  (gekauft)" if item.bought else "")
-            tags = ("bought",) if item.bought else ()
+            tags = ("odd",) if number % 2 else ("even",)
+            if item.bought:
+                tags = tags + ("bought",)
             self.table.insert("", "end", iid=str(item.id), tags=tags,
                               values=(item.priority, name, chf(item.price), item.note))
 
@@ -360,11 +366,12 @@ class WishlistApp(ctk.CTk):
     def update_ledger(self):
         """Füllt das Kassenbuch neu, die neuesten Einträge oben."""
         self.ledger.delete(*self.ledger.get_children())
-        for saving in reversed(self.savings):
+        for number, saving in enumerate(reversed(self.savings)):
             text = saving.source + (f" – {saving.note}" if saving.note else "")
             tag = "income" if saving.amount > 0 else "expense"
+            row_color = "odd" if number % 2 else "even"
             sign = "+" if saving.amount > 0 else ""
-            self.ledger.insert("", "end", tags=(tag,),
+            self.ledger.insert("", "end", tags=(tag, row_color),
                                values=(saving.date.strftime("%d.%m.%Y"), sign + chf(saving.amount), text))
 
     def find_item(self, item_id):
