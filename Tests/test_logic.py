@@ -11,6 +11,7 @@ from wishlist.logic import (
     add_item,
     add_saving,
     balance,
+    chf,
     delete_item,
     edit_item,
     mark_bought,
@@ -213,3 +214,9 @@ def test_add_saving_expense_exactly_balance_is_ok():
     savings = make_savings()
     add_saving(savings, -10, "spent")
     assert balance(savings) == 0.0
+
+def test_chf_uses_swiss_format():
+    assert chf(1250.5) == "1'250.50"
+    assert chf(40) == "40.00"
+    assert chf(-10) == "-10.00"
+    assert chf(1234567) == "1'234'567.00"

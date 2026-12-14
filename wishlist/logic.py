@@ -159,3 +159,7 @@ def add_saving(savings, amount, source, note=""):
 def sort_items(items):
     """Gibt eine neue Liste zurück, sortiert nach Priorität (1 = zuerst)."""
     return sorted(items, key=lambda item: item.priority)
+
+def chf(amount):
+    """Formatiert einen Betrag im Schweizer Stil, z.B. 1250.5 -> "1'250.50"."""
+    return f"{amount:,.2f}".replace(",", "'")

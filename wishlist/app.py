@@ -8,6 +8,7 @@ from .logic import (
     add_item,
     add_saving,
     balance,
+    chf,
     delete_item,
     edit_item,
     mark_bought,
@@ -277,15 +278,15 @@ class WishlistApp(ctk.CTk):
         still_open = open_total(self.items)
         gap = missing(self.items, self.savings)
 
-        self.balance_label.configure(text=f"{money:.2f} CHF")
-        self.open_label.configure(text=f"{still_open:.2f} CHF")
+        self.balance_label.configure(text=f"{chf(money)} CHF")
+        self.open_label.configure(text=f"{chf(still_open)} CHF")
 
         if gap > 0:
             self.missing_title.configure(text="Fehlt noch")
-            self.missing_label.configure(text=f"{gap:.2f} CHF", text_color=ORANGE)
+            self.missing_label.configure(text=f"{chf(gap)} CHF", text_color=ORANGE)
         else:
             self.missing_title.configure(text="Bleibt übrig")
-            self.missing_label.configure(text=f"{-gap:.2f} CHF", text_color=GREEN)
+            self.missing_label.configure(text=f"{chf(-gap)} CHF", text_color=GREEN)
 
         share = 1.0 if still_open == 0 else max(0.0, min(1.0, money / still_open))
         self.progress.set(share)
@@ -319,7 +320,7 @@ class WishlistApp(ctk.CTk):
             name = item.name + ("  (gekauft)" if item.bought else "")
             tags = ("bought",) if item.bought else ()
             self.table.insert("", "end", iid=str(item.id), tags=tags,
-                              values=(item.priority, name, f"{item.price:.2f}", item.note))
+                              values=(item.priority, name, chf(item.price), item.note))
 
     def selected_item(self):
         """Das ausgewählte Item oder None, wenn nichts ausgewählt ist."""
@@ -350,7 +351,7 @@ class WishlistApp(ctk.CTk):
 
         if too_expensive:
             self.selection_hint.configure(
-                text=f"Ausgewählt: {item.name}  ·  Zu wenig Geld – es fehlen noch {item.price - money:.2f} CHF")
+                text=f"Ausgewählt: {item.name}  ·  Zu wenig Geld – es fehlen noch {chf(item.price - money)} CHF")
         elif item:
             self.selection_hint.configure(text=f"Ausgewählt: {item.name}  ·  Doppelklick zum Bearbeiten")
         else:
@@ -362,8 +363,9 @@ class WishlistApp(ctk.CTk):
         for saving in reversed(self.savings):
             text = saving.source + (f" – {saving.note}" if saving.note else "")
             tag = "income" if saving.amount > 0 else "expense"
+            sign = "+" if saving.amount > 0 else ""
             self.ledger.insert("", "end", tags=(tag,),
-                               values=(saving.date.strftime("%d.%m.%Y"), f"{saving.amount:+.2f}", text))
+                               values=(saving.date.strftime("%d.%m.%Y"), sign + chf(saving.amount), text))
 
     def find_item(self, item_id):
         """Das Item mit dieser ID oder None."""
