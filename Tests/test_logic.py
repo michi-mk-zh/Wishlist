@@ -14,6 +14,7 @@ from wishlist.logic import (
     chf,
     delete_item,
     edit_item,
+    item_status,
     mark_bought,
     missing,
     open_total,
@@ -215,8 +216,24 @@ def test_add_saving_expense_exactly_balance_is_ok():
     add_saving(savings, -10, "spent")
     assert balance(savings) == 0.0
 
+
 def test_chf_uses_swiss_format():
     assert chf(1250.5) == "1'250.50"
     assert chf(40) == "40.00"
     assert chf(-10) == "-10.00"
     assert chf(1234567) == "1'234'567.00"
+
+
+def test_item_status_bought():
+    items = make_items()                          # Helmet ist gekauft
+    assert item_status(items[1], make_savings()) == "gekauft"
+
+
+def test_item_status_affordable():
+    cheap = Item(id=3, name="Bell", price=5.0, priority=1, bought=False)
+    assert item_status(cheap, make_savings()) == "✓ leistbar"   # 5 <= 10
+
+
+def test_item_status_missing():
+    items = make_items()                          # Bike kostet 250, Kontostand 10
+    assert item_status(items[0], make_savings()) == "fehlt 240.00"

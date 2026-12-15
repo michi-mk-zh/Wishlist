@@ -11,6 +11,7 @@ from .logic import (
     chf,
     delete_item,
     edit_item,
+    item_status,
     mark_bought,
     missing,
     open_total,
@@ -170,19 +171,22 @@ class WishlistApp(ctk.CTk):
         table_box = ctk.CTkFrame(parent, fg_color="transparent")
         table_box.pack(fill="both", expand=True, padx=16)
 
-        columns = ("priority", "name", "price", "note")
+        columns = ("priority", "name", "price", "note", "status")
         self.table = ttk.Treeview(table_box, columns=columns, show="headings", selectmode="browse")
-        self.headings = {"priority": "Prio", "name": "Wunsch", "price": "Preis (CHF)", "note": "Notiz"}
+        self.headings = {"priority": "Prio", "name": "Wunsch", "price": "Preis (CHF)", "note": "Notiz",
+                         "status": "Status"}
         for key in ("priority", "name", "price"):
             # Klick auf die Überschrift sortiert nach dieser Spalte
             self.table.heading(key, command=lambda k=key: self.on_sort(k))
         self.table.heading("note", text="Notiz", anchor="w")
+        self.table.heading("status", text="Status", anchor="e")
         self.table.heading("name", anchor="w")
         self.table.heading("price", anchor="e")
         self.table.column("priority", width=int(60 * scale), anchor="center", stretch=False)
-        self.table.column("name", width=int(220 * scale))
+        self.table.column("name", width=int(170 * scale))
         self.table.column("price", width=int(110 * scale), anchor="e", stretch=False)
-        self.table.column("note", width=int(200 * scale))
+        self.table.column("note", width=int(130 * scale))
+        self.table.column("status", width=int(120 * scale), anchor="e", stretch=False)
         self.table.tag_configure("bought", foreground=BOUGHT_TEXT)
         self.table.tag_configure("even", background="#2b2b2b")
         self.table.tag_configure("odd", background="#323232")
@@ -335,7 +339,8 @@ class WishlistApp(ctk.CTk):
             if item.bought:
                 tags = tags + ("bought",)
             self.table.insert("", "end", iid=str(item.id), tags=tags,
-                              values=(item.priority, name, chf(item.price), item.note))
+                              values=(item.priority, name, chf(item.price), item.note,
+                                      item_status(item, self.savings)))
 
     def selected_item(self):
         """Das ausgewählte Item oder None, wenn nichts ausgewählt ist."""

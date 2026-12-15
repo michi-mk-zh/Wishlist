@@ -160,6 +160,17 @@ def sort_items(items):
     """Gibt eine neue Liste zurück, sortiert nach Priorität (1 = zuerst)."""
     return sorted(items, key=lambda item: item.priority)
 
+
 def chf(amount):
     """Formatiert einen Betrag im Schweizer Stil, z.B. 1250.5 -> "1'250.50"."""
     return f"{amount:,.2f}".replace(",", "'")
+
+
+def item_status(item, savings):
+    """Kurzer Text für die Status-Spalte: gekauft, leistbar oder wie viel fehlt."""
+    if item.bought:
+        return "gekauft"
+    money = balance(savings)
+    if item.price <= money:
+        return "✓ leistbar"
+    return f"fehlt {chf(item.price - money)}"
