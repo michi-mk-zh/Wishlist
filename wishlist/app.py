@@ -1,6 +1,8 @@
 import sys
+import tkinter as tk
+from copy import deepcopy
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 import customtkinter as ctk
 
@@ -22,6 +24,7 @@ from .logic import (
     unmark_bought,
 )
 from .storage import load_items, load_savings, save_items, save_savings
+from .widgets import Tooltip, make_icon
 
 # Farben (passend zum dunklen Standard-Look von CustomTkinter)
 BLUE = "#1f6aa5"
@@ -29,6 +32,20 @@ ORANGE = "#f0a35a"
 GREEN = "#6cc48a"
 GREY_TEXT = "#a3adb8"
 BOUGHT_TEXT = "#8b949e"
+RED = "#e0605a"
+RED_TEXT = "#ff9a94"
+
+SHORTCUTS = (
+    "Tastenkürzel\n\n"
+    "Strg+N   neuer Wunsch\n"
+    "Strg+F   suchen\n"
+    "↑ / ↓      Zeile wählen\n"
+    "Strg+K   kaufen\n"
+    "Entf       löschen\n"
+    "Strg+Z   rückgängig\n"
+    "Enter     Formular abschicken\n"
+    "Esc         Auswahl aufheben"
+)
 
 
 def resource_path(relative):
@@ -57,7 +74,9 @@ class WishlistApp(ctk.CTk):
         # Wie die Tabelle gerade angezeigt wird
         self.filter = "Offen"        # "Offen", "Gekauft" oder "Alle"
         self.sort_key = "priority"   # "priority", "name" oder "price"
-        self.last_bought_id = None   # für den Button "Letzten Kauf rückgängig"
+        self.undo_snapshot = None    # Kopie der Daten vor der letzten Aktion (für "Rückgängig")
+        self.toast = None            # die Meldung unten
+        self.toast_timer = None
 
         # Fenster einrichten
         self.title("Wishlist")
@@ -72,7 +91,7 @@ class WishlistApp(ctk.CTk):
         self.build_main_area()
         self.build_list(self.left_frame)
         self.build_sidebar(self.right_frame)
-
+        self.bind_shortcuts()
 
         self.refresh()
 
@@ -106,9 +125,16 @@ class WishlistApp(ctk.CTk):
         # drei gleich breite Spalten, egal wie lang die Zahlen sind
         self.top_frame.grid_columnconfigure((0, 1, 2), weight=1, uniform="box")
 
-        self.balance_label = self.make_box("Kontostand", column=0)
-        self.open_label = self.make_box("Offene Wünsche", column=1)
-        self.missing_label = self.make_box("Fehlt noch", column=2, caption="= Offene Wünsche − Kontostand")
+        self.balance_label = self.make_box(
+            "Kontostand", column=0,
+            tip="Alle Einnahmen minus alle Ausgaben aus dem Kassenbuch.")
+        self.open_label = self.make_box(
+            "Offene Wünsche", column=1,
+            tip="Was alle Wünsche zusammen kosten, die du noch nicht gekauft hast.")
+        self.missing_label = self.make_box(
+            "Fehlt noch", column=2, caption="= Offene Wünsche − Kontostand",
+            tip="Offene Wünsche minus Kontostand.\nBeim Kaufen bleibt die Zahl gleich: "
+                "Geld und Wünsche werden beide um denselben Betrag kleiner.")
         # Den Titel der dritten Box merken wir uns, weil er sich ändert ("Bleibt übrig")
         self.missing_title = self.last_box_title
 
@@ -120,7 +146,7 @@ class WishlistApp(ctk.CTk):
         self.progress_label = ctk.CTkLabel(progress_row, text_color=GREY_TEXT)
         self.progress_label.pack(side="left", padx=(12, 0))
 
-    def make_box(self, title, column, caption=None):
+    def make_box(self, title, column, caption=None, tip=None):
         """Baut eine Box mit kleinem Titel, grosser Zahl und optionaler Erklärung darunter.
 
         Gibt das Zahl-Label zurück.
@@ -128,8 +154,17 @@ class WishlistApp(ctk.CTk):
         box = ctk.CTkFrame(self.top_frame)
         box.grid(row=0, column=column, sticky="nsew", padx=(0, 10) if column < 2 else 0)
 
-        title_label = ctk.CTkLabel(box, text=title, text_color=GREY_TEXT, font=ctk.CTkFont(size=14))
-        title_label.pack(anchor="w", padx=20, pady=(14, 0))
+        title_row = ctk.CTkFrame(box, fg_color="transparent")
+        title_row.pack(anchor="w", padx=20, pady=(14, 0))
+        title_label = ctk.CTkLabel(title_row, text=title, text_color=GREY_TEXT, font=ctk.CTkFont(size=14))
+        title_label.pack(side="left")
+        if tip:
+            info = ctk.CTkButton(title_row, text="i", width=26, height=26, corner_radius=13,
+                                 fg_color="transparent", border_width=1, border_color="#6b7075",
+                                 text_color="#dce4ee", hover_color="#3a3a3a",
+                                 font=ctk.CTkFont(size=14, weight="bold"))
+            info.pack(side="left", padx=(8, 0))
+            Tooltip(info, tip)
 
         value_label = ctk.CTkLabel(box, font=ctk.CTkFont(size=26, weight="bold"))
         value_label.pack(anchor="w", padx=20, pady=(0, 14) if caption is None else 0)
@@ -161,6 +196,10 @@ class WishlistApp(ctk.CTk):
         header = ctk.CTkFrame(parent, fg_color="transparent")
         header.pack(fill="x", padx=16, pady=(14, 6))
         ctk.CTkLabel(header, text="Meine Wünsche", font=ctk.CTkFont(size=17, weight="bold")).pack(side="left")
+        keys = ctk.CTkButton(header, text="Tasten", width=60, height=28, fg_color="transparent",
+                             border_width=1, border_color="#565b5e", text_color=GREY_TEXT, hover_color="#3a3a3a")
+        keys.pack(side="left", padx=10)
+        Tooltip(keys, SHORTCUTS)
         self.filter_switch = ctk.CTkSegmentedButton(
             header, values=["Offen", "Gekauft", "Alle"], command=self.on_filter
         )
@@ -224,19 +263,18 @@ class WishlistApp(ctk.CTk):
         # Buttons für die ausgewählte Zeile
         actions = ctk.CTkFrame(parent, fg_color="transparent")
         actions.pack(fill="x", padx=16, pady=14)
-        self.buy_button = ctk.CTkButton(actions, text="Als gekauft markieren", command=self.on_buy, height=40)
+        self.icon_check = make_icon("check")
+        self.icon_undo = make_icon("undo")
+        self.buy_button = ctk.CTkButton(actions, text="Als gekauft markieren", command=self.on_buy, height=40,
+                                        image=self.icon_check, compound="left")
         self.buy_button.pack(side="left")
         self.delete_button = ctk.CTkButton(
             actions, text="Löschen", command=self.on_delete, height=40,
+            image=make_icon("trash", color=RED_TEXT), compound="left",
             fg_color="transparent", border_width=1, border_color="#c0504d",
-            text_color="#ff9a94", hover_color="#4a2321",
+            text_color=RED_TEXT, hover_color="#4a2321",
         )
         self.delete_button.pack(side="left", padx=10)
-        self.undo_button = ctk.CTkButton(
-            actions, text="↶ Letzten Kauf rückgängig", command=self.on_undo_last, height=40,
-            fg_color="#3a3a3a", hover_color="#474747",
-        )
-        self.undo_button.pack(side="right")
 
         self.selection_hint = ctk.CTkLabel(parent, text_color=GREY_TEXT, anchor="w")
         self.selection_hint.pack(fill="x", padx=16, pady=(0, 12))
@@ -245,11 +283,11 @@ class WishlistApp(ctk.CTk):
 
     def build_sidebar(self, parent):
         """Zwei Tabs: Wunsch hinzufügen und Geld erfassen."""
-        tabs = ctk.CTkTabview(parent, width=360)
-        tabs.pack(fill="y", expand=True)
-        add_tab = tabs.add("Wunsch hinzufügen")
-        money_tab = tabs.add("Geld erfassen")
-        ledger_tab = tabs.add("Kassenbuch")
+        self.tabs = ctk.CTkTabview(parent, width=360)
+        self.tabs.pack(fill="y", expand=True)
+        add_tab = self.tabs.add("Wunsch hinzufügen")
+        money_tab = self.tabs.add("Geld erfassen")
+        ledger_tab = self.tabs.add("Kassenbuch")
 
         # --- Tab 1: Wunsch hinzufügen ---
         self.name_entry = self.make_field(add_tab, "Name", "z.B. Fahrradkorb")
@@ -261,7 +299,8 @@ class WishlistApp(ctk.CTk):
         self.priority_switch.pack(fill="x", padx=10)
 
         self.note_entry = self.make_field(add_tab, "Notiz (optional)", "z.B. für Mama")
-        ctk.CTkButton(add_tab, text="Hinzufügen", command=self.on_add_item, height=40).pack(fill="x", padx=10, pady=(18, 10))
+        ctk.CTkButton(add_tab, text="Hinzufügen", command=self.on_add_item, height=40,
+                      image=make_icon("plus"), compound="left").pack(fill="x", padx=10, pady=(18, 10))
 
         # Enter in einem dieser Felder = Wunsch hinzufügen
         for entry in (self.name_entry, self.price_entry, self.note_entry):
@@ -275,7 +314,8 @@ class WishlistApp(ctk.CTk):
         self.amount_entry = self.make_field(money_tab, "Betrag (CHF)", "z.B. 20")
         self.source_entry = self.make_field(money_tab, "Quelle", "z.B. pocket money")
         self.money_note_entry = self.make_field(money_tab, "Notiz (optional)", "z.B. weekly")
-        ctk.CTkButton(money_tab, text="Eintragen", command=self.on_add_money, height=40).pack(fill="x", padx=10, pady=(18, 10))
+        ctk.CTkButton(money_tab, text="Eintragen", command=self.on_add_money, height=40,
+                      image=make_icon("plus"), compound="left").pack(fill="x", padx=10, pady=(18, 10))
 
         # Enter in einem dieser Felder = Geld eintragen
         for entry in (self.amount_entry, self.source_entry, self.money_note_entry):
@@ -297,11 +337,130 @@ class WishlistApp(ctk.CTk):
         self.ledger.pack(fill="both", expand=True, padx=4, pady=4)
 
     def make_field(self, parent, label, placeholder):
-        """Beschriftung + Eingabefeld untereinander. Gibt das Eingabefeld zurück."""
+        """Beschriftung + Eingabefeld untereinander. Gibt das Eingabefeld zurück.
+
+        Zu jedem Feld gibt es ein verstecktes rotes Fehler-Label (siehe show_field_error).
+        """
         ctk.CTkLabel(parent, text=label, text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(10, 2))
         entry = ctk.CTkEntry(parent, placeholder_text=placeholder, height=36)
         entry.pack(fill="x", padx=10)
+
+        entry.error_label = ctk.CTkLabel(parent, text="", text_color=RED_TEXT, font=ctk.CTkFont(size=12),
+                                         height=18, anchor="w")
+        # Sobald man tippt, verschwindet der Fehler wieder (aber nicht beim Enter-Drücken selbst)
+        entry.bind("<KeyRelease>", lambda event: event.keysym == "Return" or self.clear_field_error(entry), add="+")
         return entry
+
+    # ---------- Fehler direkt am Feld ----------
+
+    def show_field_error(self, entry, message):
+        """Roter Rand am Feld und der Fehlertext direkt darunter."""
+        entry.configure(border_color=RED)
+        entry.error_label.configure(text=message)
+        entry.error_label.pack(anchor="w", padx=12, after=entry)
+
+    def clear_field_error(self, entry):
+        entry.configure(border_color=ctk.ThemeManager.theme["CTkEntry"]["border_color"])
+        entry.error_label.pack_forget()
+
+    def show_error_at(self, message, fields):
+        """Zeigt den Fehler beim passenden Feld. fields: {"Anfang der Meldung": Eingabefeld}.
+
+        Passt kein Feld, erscheint die Meldung unten als Hinweis.
+        """
+        for start, entry in fields.items():
+            if message.startswith(start):
+                self.show_field_error(entry, message)
+                entry.focus()
+                return
+        self.show_toast(message, ok=False)
+
+    # ---------- Meldung unten ("Toast") und Rückgängig ----------
+
+    def snapshot(self):
+        """Eine Kopie aller Daten – damit kann man später zurück."""
+        return deepcopy(self.items), deepcopy(self.savings)
+
+    def done(self, before, message):
+        """Nach jeder erfolgreichen Aktion: merken, speichern, neu anzeigen, Meldung zeigen."""
+        self.undo_snapshot = before
+        self.save_all()
+        self.refresh()
+        self.show_toast(message, ok=True, undo=True)
+
+    def on_undo(self):
+        """Macht die letzte Aktion rückgängig."""
+        if self.undo_snapshot is None:
+            return
+        self.items, self.savings = self.undo_snapshot
+        self.undo_snapshot = None
+        self.save_all()
+        self.refresh()
+        self.show_toast("Rückgängig gemacht", ok=True)
+
+    def show_toast(self, message, ok=True, undo=False):
+        """Zeigt unten eine Meldung, die nach 6 Sekunden von selbst verschwindet."""
+        self.hide_toast()
+        self.toast = ctk.CTkFrame(self, fg_color="#0f0f0f", border_color="#444444", border_width=1,
+                                  corner_radius=10)
+        ctk.CTkLabel(self.toast, text="✓" if ok else "!", text_color=GREEN if ok else ORANGE,
+                     font=ctk.CTkFont(size=15, weight="bold")).pack(side="left", padx=(14, 6), pady=8)
+        ctk.CTkLabel(self.toast, text=message).pack(side="left", padx=(0, 14), pady=8)
+        if undo:
+            ctk.CTkButton(self.toast, text="Rückgängig", width=100, height=30, image=self.icon_undo,
+                          compound="left", fg_color="transparent", border_width=1, border_color="#565b5e",
+                          text_color="#7cb7e8", hover_color="#2b2b2b",
+                          command=self.on_undo).pack(side="left", padx=(0, 10), pady=8)
+        # place: genau in die Mitte unten, über alles andere
+        self.toast.place(relx=0.5, rely=1.0, y=-24, anchor="s")
+        self.toast.lift()
+        self.toast_timer = self.after(6000, self.hide_toast)
+
+    def hide_toast(self):
+        if self.toast_timer is not None:
+            self.after_cancel(self.toast_timer)
+            self.toast_timer = None
+        if self.toast is not None:
+            self.toast.destroy()
+            self.toast = None
+
+    # ---------- Tastenkürzel ----------
+
+    def bind_shortcuts(self):
+        """Tastenkürzel fürs ganze Fenster."""
+        for key in ("<Control-n>", "<Control-N>"):
+            self.bind(key, lambda event: self.key_new())
+        for key in ("<Control-f>", "<Control-F>"):
+            self.bind(key, lambda event: self.search_entry.focus())
+        for key in ("<Control-k>", "<Control-K>"):
+            self.bind(key, lambda event: self.on_buy())
+        for key in ("<Control-z>", "<Control-Z>"):
+            self.bind(key, lambda event: self.on_undo())
+        self.bind("<Delete>", lambda event: None if self.typing() else self.on_delete())
+        self.bind("<Escape>", lambda event: self.table.selection_remove(self.table.selection()))
+        self.bind("<Down>", lambda event: self.move_selection(1))
+        self.bind("<Up>", lambda event: self.move_selection(-1))
+
+    def typing(self):
+        """True, wenn gerade in ein Eingabefeld getippt wird."""
+        return isinstance(self.focus_get(), tk.Entry)
+
+    def key_new(self):
+        self.tabs.set("Wunsch hinzufügen")
+        self.name_entry.focus()
+
+    def move_selection(self, step):
+        """Pfeiltasten: Auswahl in der Tabelle hoch/runter (wenn die Tabelle nicht selbst den Fokus hat)."""
+        if self.typing() or self.focus_get() is self.table:
+            return
+        rows = self.table.get_children()
+        if not rows:
+            return
+        selection = self.table.selection()
+        index = rows.index(selection[0]) + step if selection else 0
+        index = max(0, min(len(rows) - 1, index))
+        self.table.selection_set(rows[index])
+        self.table.see(rows[index])
 
     # ---------- Anzeige aktualisieren ----------
 
@@ -381,16 +540,11 @@ class WishlistApp(ctk.CTk):
         money = round(balance(self.savings), 2)
         too_expensive = item is not None and not item.bought and item.price > money
         if item and item.bought:
-            self.buy_button.configure(text="Kauf rückgängig machen", state="normal")
+            self.buy_button.configure(text="Kauf rückgängig machen", state="normal", image=self.icon_undo)
         else:
             can_buy = item is not None and not too_expensive
-            self.buy_button.configure(text="Als gekauft markieren", state="normal" if can_buy else "disabled")
-
-        last = self.find_item(self.last_bought_id)
-        if last and last.bought:
-            self.undo_button.configure(text=f"↶ Kauf von „{last.name}“ rückgängig", state="normal")
-        else:
-            self.undo_button.configure(text="↶ Letzten Kauf rückgängig", state="disabled")
+            self.buy_button.configure(text="Als gekauft markieren", state="normal" if can_buy else "disabled",
+                                      image=self.icon_check)
 
         if too_expensive:
             self.selection_hint.configure(
@@ -434,51 +588,44 @@ class WishlistApp(ctk.CTk):
         self.update_buttons()
 
     def on_add_item(self):
+        fields = {"Name": self.name_entry, "Preis": self.price_entry}
+        for entry in fields.values():
+            self.clear_field_error(entry)
+        before = self.snapshot()
         try:
             add_item(self.items, self.name_entry.get(), self.price_entry.get(),
                      self.priority_switch.get(), self.note_entry.get())
         except ValueError as error:
-            messagebox.showerror("Eingabe prüfen", str(error), parent=self)
+            self.show_error_at(str(error), fields)
             return
 
-        save_items(self.items_file, self.items)
+        name = self.items[-1].name
         for entry in (self.name_entry, self.price_entry, self.note_entry):
             entry.delete(0, "end")
         self.priority_switch.set("3")
-        self.focus()  # damit die grauen Beispieltexte wieder erscheinen
         if self.filter == "Gekauft":
             self.filter_switch.set("Offen")
             self.filter = "Offen"
-        self.refresh()
+        self.name_entry.focus()  # gleich den nächsten Wunsch eintippen
+        self.done(before, f"{name} hinzugefügt")
 
     def on_buy(self):
         """Kaufen – oder, wenn schon gekauft, den Kauf rückgängig machen."""
         item = self.selected_item()
         if item is None:
             return
+        before = self.snapshot()
         if item.bought:
-            self.undo_purchase(item.id)
+            if unmark_bought(self.items, self.savings, item.id):
+                self.done(before, f"Kauf von {item.name} rückgängig gemacht")
             return
         try:
             bought = mark_bought(self.items, self.savings, item.id)
         except ValueError as error:   # zu wenig Geld
-            messagebox.showerror("Nicht genug Geld", str(error), parent=self)
+            self.show_toast(str(error), ok=False)
             return
         if bought:
-            self.last_bought_id = item.id
-            self.save_all()
-            self.refresh()
-
-    def on_undo_last(self):
-        if self.last_bought_id is not None:
-            self.undo_purchase(self.last_bought_id)
-
-    def undo_purchase(self, item_id):
-        if unmark_bought(self.items, self.savings, item_id):
-            if item_id == self.last_bought_id:
-                self.last_bought_id = None
-            self.save_all()
-            self.refresh()
+            self.done(before, f"{item.name} gekauft (−{chf(item.price)} CHF)")
 
     def save_all(self):
         save_items(self.items_file, self.items)
@@ -491,25 +638,27 @@ class WishlistApp(ctk.CTk):
             EditDialog(self, item)
 
     def save_edit(self, item_id, name, price, priority, note):
-        """Wird vom Bearbeiten-Fenster aufgerufen. Gibt True zurück, wenn es geklappt hat."""
+        """Wird vom Bearbeiten-Fenster aufgerufen. Wirft ValueError bei falscher Eingabe."""
+        before = self.snapshot()
         edit_item(self.items, item_id, name, price, priority, note)  # ValueError geht ans Fenster
-        save_items(self.items_file, self.items)
-        self.refresh()
+        self.done(before, "Änderungen gespeichert")
         if self.table.exists(str(item_id)):
             self.table.selection_set(str(item_id))  # Zeile bleibt ausgewählt
-        return True
 
     def on_delete(self):
+        """Löscht ohne Nachfrage – dafür gibt es unten „Rückgängig“."""
         item = self.selected_item()
         if item is None:
             return
-        if not messagebox.askyesno("Löschen", f"„{item.name}“ wirklich löschen?", parent=self):
-            return
+        before = self.snapshot()
         delete_item(self.items, item.id)
-        save_items(self.items_file, self.items)
-        self.refresh()
+        self.done(before, f"{item.name} gelöscht")
 
     def on_add_money(self):
+        fields = {"Betrag": self.amount_entry, "So viel Geld": self.amount_entry, "Quelle": self.source_entry}
+        for entry in (self.amount_entry, self.source_entry):
+            self.clear_field_error(entry)
+        before = self.snapshot()
         try:
             amount = to_number(self.amount_entry.get(), "Betrag")
             if amount <= 0:
@@ -518,14 +667,14 @@ class WishlistApp(ctk.CTk):
                 amount = -amount
             add_saving(self.savings, amount, self.source_entry.get(), self.money_note_entry.get())
         except ValueError as error:
-            messagebox.showerror("Eingabe prüfen", str(error), parent=self)
+            self.show_error_at(str(error), fields)
             return
 
-        save_savings(self.savings_file, self.savings)
         for entry in (self.amount_entry, self.source_entry, self.money_note_entry):
             entry.delete(0, "end")
         self.focus()
-        self.refresh()
+        sign = "+" if amount > 0 else ""
+        self.done(before, f"{sign}{chf(amount)} CHF eingetragen")
 
 
 class EditDialog(ctk.CTkToplevel):
@@ -537,7 +686,7 @@ class EditDialog(ctk.CTkToplevel):
         self.item_id = item.id
 
         self.title("Wunsch bearbeiten")
-        self.geometry("380x400")
+        self.geometry("380x440")
         self.resizable(False, False)
         self.transient(app)  # bleibt vor dem Hauptfenster
 
@@ -556,7 +705,8 @@ class EditDialog(ctk.CTkToplevel):
 
         buttons = ctk.CTkFrame(self, fg_color="transparent")
         buttons.pack(fill="x", padx=10, pady=20)
-        ctk.CTkButton(buttons, text="Speichern", command=self.on_save, height=40).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ctk.CTkButton(buttons, text="Speichern", command=self.on_save, height=40,
+                      image=make_icon("check"), compound="left").pack(side="left", expand=True, fill="x", padx=(0, 6))
         ctk.CTkButton(buttons, text="Abbrechen", command=self.destroy, height=40,
                       fg_color="#3a3a3a", hover_color="#474747").pack(side="left", expand=True, fill="x", padx=(6, 0))
 
@@ -573,10 +723,15 @@ class EditDialog(ctk.CTkToplevel):
         self.focus()
 
     def on_save(self):
+        fields = {"Name": self.name_entry, "Preis": self.price_entry}
+        for entry in fields.values():
+            self.app.clear_field_error(entry)
         try:
             self.app.save_edit(self.item_id, self.name_entry.get(), self.price_entry.get(),
                                self.priority_switch.get(), self.note_entry.get())
         except ValueError as error:
-            messagebox.showerror("Eingabe prüfen", str(error), parent=self)
+            for start, entry in fields.items():
+                if str(error).startswith(start):
+                    self.app.show_field_error(entry, str(error))
             return
         self.destroy()
