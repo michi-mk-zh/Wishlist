@@ -75,6 +75,10 @@ TOAST_BORDER = "#444444"
 
 # Farben für die Kategorien im Kreisdiagramm ("Okabe-Ito": gut unterscheidbar, auch bei Farbschwäche)
 CATEGORY_COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999"]
+# Balken unter einem Wunsch: "Bezahlt" (blau) und "Zurückgelegt" (grün)
+PAID_BAR = ("#1f6aa5", "#5aa0dd")
+PAID_TEXT = ("#1d5f96", "#9cc7f0")
+
 # Budget-Balken: normal / fast aufgebraucht / überzogen
 BUDGET_OK = ("#1f6aa5", "#3b8ed0")
 BUDGET_WARN = ("#c26a10", "#f0a35a")

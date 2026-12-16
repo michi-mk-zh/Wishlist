@@ -951,17 +951,17 @@ class WishlistApp(ctk.CTk):
             else:
                 kind, status = "missing", "! " + status
 
-            saved = None
-            if not item.bought and (item.reserved > 0 or item.paid > 0):
-                # Balken = schon bezahlt + zurückgelegt, gemessen am ganzen Preis
-                share = min(1.0, (item.paid + item.reserved) / item.price) if item.price > 0 else 0
-                if item.paid > 0 and item.reserved > 0:
-                    text = f"{chf(item.paid)} bezahlt · {chf(item.reserved)} zurückgelegt · von {chf(item.price)}"
-                elif item.paid > 0:
-                    text = f"{chf(item.paid)} von {chf(item.price)} bezahlt"
-                else:
-                    text = f"{chf(item.reserved)} von {chf(item.price)} zurückgelegt"
-                saved = (share, text)
+            # Zwei Balken unter dem Wunsch: wie viel schon bezahlt und wie viel zurückgelegt ist
+            bars = []
+            if not item.bought and item.paid > 0:
+                share = min(1.0, item.paid / item.price) if item.price > 0 else 0
+                bars.append(("paid", share,
+                             f"Bezahlt: {chf(item.paid)} von {chf(item.price)}"))
+            if not item.bought and item.reserved > 0:
+                rest = item.remaining()
+                share = min(1.0, item.reserved / rest) if rest > 0 else 0
+                bars.append(("saved", share,
+                             f"Zurückgelegt: {chf(item.reserved)} von {chf(rest)}"))
 
             note = item.note
             if item.bought and bought_text(item):
@@ -975,7 +975,7 @@ class WishlistApp(ctk.CTk):
                 "link": item.link,
                 "category": item.category,
                 "note": note,
-                "saved": saved,
+                "bars": bars,
                 "price": price_text(item),
                 "status": status,
                 "status_kind": kind,

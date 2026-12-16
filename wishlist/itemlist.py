@@ -12,7 +12,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 from .theme import (BADGE, BLUE_TEXT, BOUGHT_TEXT, GIFT_BG, GREEN, GREY_TEXT, HEADER, HEADER_HOVER, LINK,
-                    PANEL, ROW_EVEN, ROW_ODD, ROW_SELECTED, STATUS_BOUGHT, STATUS_MISSING, STATUS_OK, TEXT)
+                    PAID_BAR, PAID_TEXT, PANEL, ROW_EVEN, ROW_ODD, ROW_SELECTED, STATUS_BOUGHT, STATUS_MISSING, STATUS_OK, TEXT)
 
 STATUS_COLORS = {"ok": STATUS_OK, "missing": STATUS_MISSING, "bought": STATUS_BOUGHT}
 
@@ -145,14 +145,14 @@ class ItemList(ctk.CTkFrame):
         if data["note"]:
             ctk.CTkLabel(middle, text=data["note"], text_color=GREY_TEXT, height=18,
                          font=ctk.CTkFont(size=13)).pack(anchor="w")
-        if data["saved"] is not None:
-            share, text = data["saved"]
+        for kind, share, text in data["bars"]:   # "paid" = bezahlt (blau), "saved" = zurückgelegt (grün)
+            bar_color, text_color_bar = (PAID_BAR, PAID_TEXT) if kind == "paid" else (GREEN, GREEN)
             bar_row = ctk.CTkFrame(middle, fg_color="transparent")
             bar_row.pack(anchor="w", pady=(4, 0))
-            bar = ctk.CTkProgressBar(bar_row, width=120, height=6, progress_color=GREEN)
+            bar = ctk.CTkProgressBar(bar_row, width=120, height=8, progress_color=bar_color)
             bar.set(share)
             bar.pack(side="left")
-            ctk.CTkLabel(bar_row, text=text, text_color=GREEN, height=16,
+            ctk.CTkLabel(bar_row, text=text, text_color=text_color_bar, height=16, anchor="w",
                          font=ctk.CTkFont(size=12)).pack(side="left", padx=(8, 0))
 
         ctk.CTkLabel(row, text=data["price"], text_color=text_color, anchor="e",
