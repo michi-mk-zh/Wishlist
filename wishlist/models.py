@@ -18,10 +18,11 @@ class Item:
     link: str = ""               # Link zum Produkt im Internet (optional)
     bought_on: date | None = None  # wann gekauft
     paid: float = 0.0            # schon in Teilen bezahlt (z.B. Anzahlung, Fahrlektionen)
+    category: str = ""           # z.B. "Töff" – Käufe und Teilzahlungen bekommen dann diese Kategorie
 
     # Die Spalten in items.csv (in dieser Reihenfolge)
     FIELDS = ["id", "item", "price", "priority", "bought", "note", "for", "reserved", "estimated", "due",
-              "link", "bought_on", "paid"]
+              "link", "bought_on", "paid", "category"]
 
     @classmethod
     def from_row(cls, row):
@@ -44,6 +45,7 @@ class Item:
             link=row.get("link") or "",
             bought_on=date.fromisoformat(row["bought_on"]) if row.get("bought_on") else None,
             paid=float(row.get("paid") or 0),
+            category=row.get("category") or "",
         )
 
     def to_row(self):
@@ -62,6 +64,7 @@ class Item:
             "link": self.link,
             "bought_on": self.bought_on.isoformat() if self.bought_on else "",
             "paid": f"{self.paid:.2f}",
+            "category": self.category,
         }
 
     def remaining(self):

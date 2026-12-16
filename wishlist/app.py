@@ -566,6 +566,10 @@ class WishlistApp(ctk.CTk):
         self.priority_switch.pack(fill="x", padx=10)
 
         self.note_entry = self.make_field(form, "Notiz (optional)", "z.B. rote Farbe")
+        ctk.CTkLabel(form, text="Kategorie (optional)", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
+        self.item_category_combo = ctk.CTkComboBox(form, values=self.categories, height=36)
+        self.item_category_combo.set("")
+        self.item_category_combo.pack(fill="x", padx=10)
         self.link_entry = self.make_field(form, "Link zum Produkt (optional)", "https://…")
 
         # Geschenk: zwei Felder nebeneinander
@@ -969,6 +973,7 @@ class WishlistApp(ctk.CTk):
                 "name": item.name,
                 "gift": gift_text(item),
                 "link": item.link,
+                "category": item.category,
                 "note": note,
                 "saved": saved,
                 "price": price_text(item),
@@ -1132,7 +1137,8 @@ class WishlistApp(ctk.CTk):
             add_item(self.items, self.name_entry.get(), self.price_entry.get(),
                      self.priority_switch.get(), self.note_entry.get(),
                      for_whom=self.for_entry.get(), estimated=self.estimated_check.get() == 1,
-                     due=self.due_entry.get(), link=self.link_entry.get())
+                     due=self.due_entry.get(), link=self.link_entry.get(),
+                     category=self.item_category_combo.get())
         except ValueError as error:
             self.show_error_at(str(error), fields)
             return
@@ -1142,6 +1148,8 @@ class WishlistApp(ctk.CTk):
                       self.for_entry, self.due_entry):
             clear_entry(entry)
         self.estimated_check.deselect()
+        self.remember_category(new_item.category)
+        self.item_category_combo.set("")
         self.priority_switch.set("3")
         if self.filter == "Gekauft" or (self.filter == "Geschenke" and not is_gift(new_item)):
             self.filter_switch.set("Offen")
@@ -1194,10 +1202,11 @@ class WishlistApp(ctk.CTk):
         if item is not None:
             EditDialog(self, item)
 
-    def save_edit(self, item_id, name, price, priority, note, for_whom, estimated, due, link):
+    def save_edit(self, item_id, name, price, priority, note, for_whom, estimated, due, link, category):
         """Wird vom Bearbeiten-Fenster aufgerufen. Wirft ValueError bei falscher Eingabe."""
         before = self.snapshot()
-        edit_item(self.items, item_id, name, price, priority, note, for_whom, estimated, due, link)
+        edit_item(self.items, item_id, name, price, priority, note, for_whom, estimated, due, link, category)
+        self.remember_category(category.strip())
         self.done(before, "Änderungen gespeichert")
         if self.table.exists(str(item_id)):
             self.table.selection_set(str(item_id))  # Zeile bleibt ausgewählt
@@ -1351,7 +1360,7 @@ class WishlistApp(ctk.CTk):
         for child in self.budget_list.winfo_children():
             child.destroy()
         # Auswahllisten überall auf den neuesten Stand bringen
-        for combo in (self.category_combo, self.budget_combo, self.ledger_view.set_combo):
+        for combo in (self.category_combo, self.budget_combo, self.ledger_view.set_combo, self.item_category_combo):
             combo.configure(values=self.categories)
         if self.budget_combo.get() not in self.categories:
             self.budget_combo.set(self.categories[0] if self.categories else "")
@@ -1920,7 +1929,7 @@ class EditDialog(Dialog):
     """Kleines Fenster zum Bearbeiten eines Wunsches."""
 
     def __init__(self, app, item):
-        super().__init__(app, "Wunsch bearbeiten", "400x720")
+        super().__init__(app, "Wunsch bearbeiten", "400x790")
         self.item_id = item.id
 
         self.name_entry = app.make_field(self, "Name", "")
@@ -1942,6 +1951,10 @@ class EditDialog(Dialog):
         self.note_entry.insert(0, item.note)
         self.link_entry = app.make_field(self, "Link zum Produkt (optional)", "https://…")
         self.link_entry.insert(0, item.link)
+        ctk.CTkLabel(self, text="Kategorie (optional)", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
+        self.category_combo = ctk.CTkComboBox(self, values=app.categories, height=36)
+        self.category_combo.set(item.category)
+        self.category_combo.pack(fill="x", padx=10)
         self.for_entry = app.make_field(self, "Geschenk für wen? (leer = für mich)", "z.B. Mama")
         self.for_entry.insert(0, item.for_whom)
         self.due_entry = app.make_field(self, "Bis wann? (optional)", "TT.MM.JJJJ")
@@ -1964,7 +1977,7 @@ class EditDialog(Dialog):
             self.app.save_edit(self.item_id, self.name_entry.get(), self.price_entry.get(),
                                self.priority_switch.get(), self.note_entry.get(),
                                self.for_entry.get(), self.estimated_check.get() == 1, self.due_entry.get(),
-                               self.link_entry.get())
+                               self.link_entry.get(), self.category_combo.get())
         except ValueError as error:
             for start, entry in fields.items():
                 if str(error).startswith(start):

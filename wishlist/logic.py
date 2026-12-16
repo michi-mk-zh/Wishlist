@@ -88,7 +88,7 @@ def available_for(item, items, savings):
 
 # ---------- Wünsche und Kassenbuch ändern ----------
 
-def add_item(items, name, price, priority, note="", for_whom="", estimated=False, due="", link=""):
+def add_item(items, name, price, priority, note="", for_whom="", estimated=False, due="", link="", category=""):
     """Fügt einen neuen, noch nicht gekauften Wunsch hinzu und gibt seine ID zurück.
 
     for_whom: leer = für mich, sonst ist es ein Geschenk für diese Person.
@@ -108,7 +108,8 @@ def add_item(items, name, price, priority, note="", for_whom="", estimated=False
     new_id = max((item.id for item in items), default=0) + 1
     items.append(Item(id=new_id, name=name, price=price, priority=priority,
                       bought=False, note=str(note).strip(),
-                      for_whom=str(for_whom).strip(), estimated=bool(estimated), due=due, link=link))
+                      for_whom=str(for_whom).strip(), estimated=bool(estimated), due=due, link=link,
+                      category=str(category).strip()))
     return new_id
 
 
@@ -149,7 +150,7 @@ def mark_bought(items, savings, item_id, real_price=None):
             item.bought = True
             item.bought_on = date.today()
             if to_pay > 0:
-                savings.append(Saving(date.today(), -to_pay, "bought", item.name))
+                savings.append(Saving(date.today(), -to_pay, "bought", item.name, category=item.category))
             return True
     return False
 
@@ -173,10 +174,10 @@ def unmark_bought(items, savings, item_id):
 
 
 def edit_item(items, item_id, name, price, priority, note="", for_whom=None, estimated=None, due=None,
-              link=None):
+              link=None, category=None):
     """Ändert Name, Preis, Priorität, Notiz (und optional Empfänger und "geschätzt") eines Wunsches.
 
-    for_whom / estimated / due / link: None = nicht ändern (due="" löscht das Datum).
+    for_whom / estimated / due / link / category: None = nicht ändern (due="" löscht das Datum).
 
     Gibt False zurück, wenn es den Wunsch nicht gibt.
     Wirft einen ValueError, wenn eine Eingabe ungültig ist.
@@ -205,6 +206,8 @@ def edit_item(items, item_id, name, price, priority, note="", for_whom=None, est
                 item.due = new_due
             if link is not None:
                 item.link = new_link
+            if category is not None:
+                item.category = str(category).strip()
             # Wird der Wunsch billiger, darf nicht mehr zurückgelegt sein als er kostet
             item.reserved = min(item.reserved, item.remaining())
             return True
@@ -217,7 +220,8 @@ def search_items(items, text):
     if not text:
         return list(items)
     return [item for item in items
-            if text in item.name.lower() or text in item.note.lower() or text in item.for_whom.lower()]
+            if text in item.name.lower() or text in item.note.lower() or text in item.for_whom.lower()
+            or text in item.category.lower()]
 
 
 def add_saving(savings, amount, source, note="", reserved=0.0, category=""):
@@ -466,7 +470,7 @@ def pay_part(items, savings, item_id, amount, note=""):
             item.reserved = round(item.reserved - from_reserve, 2)
             item.paid = round(item.paid + amount, 2)
             text = item.name + (f" – {str(note).strip()}" if str(note).strip() else "")
-            savings.append(Saving(date.today(), -amount, "paid", text))
+            savings.append(Saving(date.today(), -amount, "paid", text, category=item.category))
             return item.reserved
     raise ValueError("Diesen offenen Wunsch gibt es nicht.")
 

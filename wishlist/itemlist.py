@@ -130,6 +130,9 @@ class ItemList(ctk.CTkFrame):
         top.pack(anchor="w")
         ctk.CTkLabel(top, text=data["name"], text_color=text_color, height=22,
                      font=ctk.CTkFont(size=15)).pack(side="left")
+        if data["category"]:   # Kategorie als graues Kästchen neben dem Namen
+            ctk.CTkLabel(top, text=f" {data['category']} ", fg_color=BADGE, text_color=TEXT, corner_radius=8,
+                         height=22, font=ctk.CTkFont(size=12)).pack(side="left", padx=(8, 0))
         if data["gift"]:
             ctk.CTkLabel(top, text=" " + data["gift"], image=self.gift_icon, compound="left",
                          fg_color=GIFT_BG, text_color=BLUE_TEXT, corner_radius=8, height=22,

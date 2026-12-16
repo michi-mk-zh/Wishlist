@@ -5,6 +5,7 @@ import pytest
 
 from wishlist.logic import (
     add_category,
+    add_item,
     add_recurring,
     add_saving,
     all_categories,
@@ -12,15 +13,19 @@ from wishlist.logic import (
     budget_status,
     category_of,
     daily_allowance,
+    edit_item,
     days_left_in_month,
     filter_savings,
+    mark_bought,
+    pay_part,
+    search_items,
     remove_category,
     set_budget,
     set_saving_category,
     spending_by_category,
     subscription_costs,
 )
-from wishlist.models import Recurring, Saving
+from wishlist.models import Item, Recurring, Saving
 
 
 def make_month():
@@ -144,3 +149,31 @@ def test_daily_allowance():
     budgets = {"Ausgang": 150, "Essen": 100}
     # übrig: Ausgang 30 + Essen 100 = 130, am 16.12. noch 16 Tage
     assert daily_allowance(make_month(), budgets, date(2026, 12, 16)) == round(130 / 16, 2)
+
+
+# ---------- Kategorie bei Wünschen ----------
+
+def test_wish_category_goes_into_ledger_when_buying_and_paying():
+    items = []
+    add_item(items, "Ninja", 5000, 1, category=" Töff ", estimated=True)
+    add_item(items, "Helm", 450, 2, category="Töff")
+    savings = [Saving(date(2026, 12, 1), 6000.0, "Lohn")]
+    pay_part(items, savings, 1, 1000, "Anzahlung")
+    mark_bought(items, savings, 2)
+    assert items[0].category == "Töff"
+    assert [category_of(s) for s in savings[1:]] == ["Töff", "Töff"]
+    assert spending_by_category(savings) == [("Töff", 1450.0)]
+
+
+def test_wish_without_category_is_still_wuensche():
+    items = [Item(id=1, name="Bike", price=100.0, priority=1, bought=False)]
+    savings = [Saving(date(2026, 12, 1), 200.0, "Lohn")]
+    mark_bought(items, savings, 1)
+    assert category_of(savings[-1]) == "Wünsche"
+
+
+def test_edit_item_category_and_search():
+    items = [Item(id=1, name="Ninja", price=5000.0, priority=1, bought=False)]
+    edit_item(items, 1, "Ninja", 5000, 1, category="Töff")
+    assert items[0].category == "Töff"
+    assert search_items(items, "töff") == items
