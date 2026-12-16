@@ -168,9 +168,10 @@ def test_apply_recurring_adds_all_missed_payments():
     assert apply_recurring(recurring, savings, today=date(2026, 12, 22)) == []   # nicht doppelt
 
 
-def test_add_recurring_only_income():
+def test_add_recurring_not_zero():
+    # Ausgaben (Abos) sind erlaubt, nur 0 nicht
     with pytest.raises(ValueError):
-        add_recurring([], -20, "Handy-Abo", "month")
+        add_recurring([], 0, "Handy-Abo", "month")
 
 
 def test_save_and_load_recurring(tmp_path):

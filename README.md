@@ -19,13 +19,15 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Übersicht:** Kontostand, offene Wünsche, was noch fehlt, Fortschrittsbalken
 - **Geld zurücklegen:** Geld für einen bestimmten Wunsch sperren (+5 / +10 / +20 oder Betrag), grüner Balken pro Wunsch
 - **Teil bezahlen:** in Teilen bezahlen, z.B. eine Anzahlung oder jede Fahrlektion einzeln – zuerst aus dem Zurückgelegten, sonst aus dem freien Geld; am Schluss „Fertig – Rest frei“
-- **Wiederkehrende Einnahmen:** z.B. jede Woche Taschengeld – wird beim Start automatisch nachgetragen
+- **Wiederkehrende Einnahmen und Abos:** z.B. jede Woche Taschengeld oder jeden Monat das Handy-Abo – wird beim Start automatisch nachgetragen; dazu „Deine Abos kosten X CHF pro Monat = Y CHF pro Jahr“
+- **Kategorien:** jede Ausgabe bekommt eine Kategorie (Essen, Ausgang, Kleider, Töff … oder eine eigene)
+- **Budget pro Kategorie:** z.B. Ausgang 150 CHF pro Monat, mit Balken, Warnung ab 80 % und „noch X CHF pro Tag“ bis Ende Monat
 - **Kein Minus:** Der Kontostand kann nie negativ werden, zurückgelegtes Geld kann man nicht aus Versehen ausgeben
 - **„Jetzt leistbar!“:** beim Start ein Hinweis, was man sich schon leisten kann
 
 ### Kassenbuch
-- **Diagramm:** Einnahmen und Ausgaben der letzten 6 Monate als Balken oder der Kontostand als Linie
-- **Filter und Suche:** Einnahmen / Ausgaben, nach Monat, Suchfeld (z.B. „Papa“), mit Summe der angezeigten Einträge
+- **Diagramm:** Einnahmen und Ausgaben der letzten 6 Monate als Balken, der Kontostand als Linie oder ein Kreisdiagramm „Wohin geht mein Geld?“ (Klick auf eine Kategorie zeigt die Einträge dazu)
+- **Filter und Suche:** Einnahmen / Ausgaben, nach Monat, nach Kategorie, Suchfeld (z.B. „Papa“), mit Summe der angezeigten Einträge
 - **Eintrag löschen** (Käufe nimmt man mit „Kauf rückgängig machen“ zurück)
 
 ![Kassenbuch mit Diagramm](docs/screenshot-kassenbuch.png)
@@ -64,9 +66,9 @@ Alles liegt im Ordner `.wishlist` im Benutzerverzeichnis (unter Windows z.B. `C:
 | Datei | Inhalt |
 | --- | --- |
 | `items.csv` | die Wünsche: Name, Preis, Priorität, gekauft (am), Notiz, für wen, bis wann, Link, zurückgelegt, bezahlt, geschätzt |
-| `savings.csv` | das Kassenbuch: Datum, Betrag (+ Einnahme / − Ausgabe), Quelle, Notiz, automatisch eingetragen |
-| `recurring.csv` | wiederkehrende Einnahmen: Betrag, Quelle, jede Woche / jeden Monat, nächstes Datum |
-| `settings.json` | Einstellungen (hell oder dunkel) |
+| `savings.csv` | das Kassenbuch: Datum, Betrag (+ Einnahme / − Ausgabe), Quelle, Notiz, Kategorie, automatisch eingetragen |
+| `recurring.csv` | Wiederkehrendes: Betrag (+ Einnahme / − Abo), Quelle, jede Woche / jeden Monat, nächstes Datum, Kategorie |
+| `settings.json` | Einstellungen (hell oder dunkel) und die Budgets pro Kategorie |
 | `backup/` | die letzten 10 Backups, ein Ordner pro Start |
 
 Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` dorthin kopiert.
@@ -78,8 +80,8 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-81 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
-wiederkehrende Einnahmen, Kassenbuch-Filter) und für das Speichern, Laden und die Backups.
+92 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter) und für das Speichern, Laden und die Backups.
 
 ## Wishlist.exe bauen
 
@@ -127,5 +129,6 @@ So lässt sich die Logik ohne Fenster testen.
 ## Ideen für später
 
 - „Bis wann kann ich mir das leisten?“ – Datum aus dem durchschnittlichen Sparen pro Monat
-- Kategorien (z.B. Töff, Kleider, Ausbildung)
+- Mehrere Konten (Bargeld, Bank, Sparkonto) mit Umbuchungen
 - Export als CSV/PDF
+- Version fürs Handy (Web-App)

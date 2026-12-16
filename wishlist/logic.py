@@ -220,7 +220,7 @@ def search_items(items, text):
             if text in item.name.lower() or text in item.note.lower() or text in item.for_whom.lower()]
 
 
-def add_saving(savings, amount, source, note="", reserved=0.0):
+def add_saving(savings, amount, source, note="", reserved=0.0, category=""):
     """Trägt eine Einzahlung (positiv) oder Ausgabe (negativ) mit heutigem Datum ein.
 
     reserved: so viel Geld ist für Wünsche zurückgelegt – das darf man nicht für anderes ausgeben.
@@ -237,7 +237,9 @@ def add_saving(savings, amount, source, note="", reserved=0.0):
                          f"{chf(reserved)} CHF sind für Wünsche zurückgelegt.")
     source = check_text(source, "Quelle")
 
-    savings.append(Saving(date=date.today(), amount=amount, source=source, note=str(note).strip()))
+    category = str(category).strip() if amount < 0 else ""   # Kategorien gibt es nur bei Ausgaben
+    savings.append(Saving(date=date.today(), amount=amount, source=source, note=str(note).strip(),
+                          category=category))
 
 
 def sort_items(items):
@@ -513,17 +515,21 @@ def next_date(day, every):
     return date(year, month, min(day.day, last_day))
 
 
-def add_recurring(recurring, amount, source, every, note="", start=None):
-    """Legt eine neue wiederkehrende Einnahme an. Die erste Zahlung trägt man selbst ein,
-    darum ist "next" eine Woche bzw. einen Monat nach start (Standard: heute). Gibt sie zurück."""
+def add_recurring(recurring, amount, source, every, note="", start=None, category=""):
+    """Legt etwas Wiederkehrendes an: Einnahme (Betrag positiv) oder Abo/Ausgabe (Betrag negativ).
+
+    Die erste Zahlung trägt man selbst ein, darum ist "next" eine Woche bzw. einen Monat
+    nach start (Standard: heute). Gibt den neuen Eintrag zurück.
+    """
     amount = to_number(amount, "Betrag")
-    if amount <= 0:
-        raise ValueError("Wiederholen geht nur bei Einnahmen (Betrag grösser als 0).")
+    if amount == 0:
+        raise ValueError("Betrag darf nicht 0 sein.")
     if every not in EVERY:
         raise ValueError("every muss 'week' oder 'month' sein.")
     source = check_text(source, "Quelle")
     entry = Recurring(id=max((r.id for r in recurring), default=0) + 1, amount=amount, source=source,
-                      every=every, next=next_date(start or date.today(), every), note=str(note).strip())
+                      every=every, next=next_date(start or date.today(), every), note=str(note).strip(),
+                      category=str(category).strip() if amount < 0 else "")
     recurring.append(entry)
     return entry
 
@@ -546,7 +552,8 @@ def apply_recurring(recurring, savings, today=None):
     added = []
     for entry in recurring:
         while entry.next <= today:
-            saving = Saving(entry.next, entry.amount, entry.source, entry.note, auto=True)
+            # Auch Abos werden eingetragen, wenn wenig Geld da ist – die Firma bucht ja trotzdem ab.
+            saving = Saving(entry.next, entry.amount, entry.source, entry.note, auto=True, category=entry.category)
             savings.append(saving)
             added.append(saving)
             entry.next = next_date(entry.next, entry.every)
@@ -559,6 +566,19 @@ def recurring_text(entry):
     return f"{entry.source} · {EVERY[entry.every]} · nächste: {entry.next.strftime('%d.%m.%Y')}"
 
 
+def subscription_costs(recurring):
+    """Was alle wiederkehrenden Ausgaben (Abos) kosten: (pro Monat, pro Jahr).
+
+    Wöchentliche Abos: 52 Wochen im Jahr, also pro Monat 52 / 12 Mal.
+    """
+    yearly = 0.0
+    for entry in recurring:
+        if entry.amount < 0:
+            times_per_year = 52 if entry.every == "week" else 12
+            yearly += -entry.amount * times_per_year
+    return round(yearly / 12, 2), round(yearly, 2)
+
+
 # ---------- Kassenbuch: Filter, Suche, Diagramm ----------
 
 def month_options(savings):
@@ -567,8 +587,9 @@ def month_options(savings):
     return [(f"{year}-{month:02d}", month_name(date(year, month, 1))) for year, month in keys]
 
 
-def filter_savings(savings, kind="Alle", month="", text=""):
-    """Einträge nach Art ("Alle", "Einnahmen", "Ausgaben"), Monat ("2026-12" oder "") und Suchtext.
+def filter_savings(savings, kind="Alle", month="", text="", category=""):
+    """Einträge nach Art ("Alle", "Einnahmen", "Ausgaben"), Monat ("2026-12" oder ""), Suchtext
+    und Kategorie ("" = alle).
 
     Gibt eine Liste von (Stelle in savings, Saving) zurück – die Stelle braucht man zum Löschen.
     """
@@ -582,6 +603,8 @@ def filter_savings(savings, kind="Alle", month="", text=""):
         if month and saving.date.strftime("%Y-%m") != month:
             continue
         if text and text not in saving.source.lower() and text not in saving.note.lower():
+            continue
+        if category and (saving.amount >= 0 or category_of(saving) != category):
             continue
         result.append((index, saving))
     return result
@@ -613,3 +636,93 @@ def balance_by_month(savings, count=6):
             "balance": sum(s.amount for s in end),
         })
     return result
+
+
+# ---------- Kategorien ----------
+
+DEFAULT_CATEGORIES = ["Essen", "Ausgang", "Kleider", "Töff", "Handy & Abos", "Ausbildung", "Geschenke",
+                      "Sonstiges"]
+WISH_CATEGORY = "Wünsche"   # Käufe und Teilzahlungen von Wünschen
+
+
+def category_of(saving):
+    """Die Kategorie einer Ausgabe. Käufe von Wünschen -> "Wünsche", ohne Kategorie -> "Sonstiges"."""
+    if saving.category:
+        return saving.category
+    if saving.source in ("bought", "paid"):
+        return WISH_CATEGORY
+    return "Sonstiges"
+
+
+def all_categories(savings, budgets=None):
+    """Die Standard-Kategorien plus alle selbst erfundenen (aus Kassenbuch und Budgets)."""
+    names = list(DEFAULT_CATEGORIES)
+    used = [category_of(s) for s in savings if s.amount < 0] + list(budgets or {})
+    for name in used:
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def spending_by_category(savings, month=""):
+    """Ausgaben pro Kategorie (als positive Zahlen), die grösste zuerst.
+
+    month: "2026-12" für einen Monat, "" für alles. Gibt eine Liste von (Kategorie, Betrag) zurück.
+    """
+    totals = {}
+    for saving in savings:
+        if saving.amount >= 0:
+            continue
+        if month and saving.date.strftime("%Y-%m") != month:
+            continue
+        name = category_of(saving)
+        totals[name] = totals.get(name, 0) - saving.amount
+    return sorted(((name, round(total, 2)) for name, total in totals.items()), key=lambda pair: -pair[1])
+
+
+# ---------- Budget pro Kategorie ----------
+
+def set_budget(budgets, category, amount):
+    """Setzt das Monatsbudget einer Kategorie. Betrag 0 oder leer = Budget löschen."""
+    category = check_text(category, "Kategorie")
+    amount = to_number(amount, "Budget") if str(amount).strip() else 0
+    if amount < 0:
+        raise ValueError("Budget darf nicht negativ sein.")
+    if amount == 0:
+        budgets.pop(category, None)
+    else:
+        budgets[category] = amount
+
+
+def days_left_in_month(today):
+    """Wie viele Tage der Monat noch hat – heute mitgezählt (am 16.12. sind es 16)."""
+    last_day = calendar.monthrange(today.year, today.month)[1]
+    return last_day - today.day + 1
+
+
+def budget_status(savings, budgets, today=None):
+    """Wie es um jedes Budget in diesem Monat steht.
+
+    Liste von Dictionaries: category, budget, spent, left, share (0..), per_day, state
+    state: "ok", "warn" (ab 80 %) oder "over" (überzogen).
+    """
+    today = today or date.today()
+    month = today.strftime("%Y-%m")
+    spent = dict(spending_by_category(savings, month))
+    days = days_left_in_month(today)
+    result = []
+    for category, budget in budgets.items():
+        used = spent.get(category, 0.0)
+        left = round(budget - used, 2)
+        share = used / budget if budget else 0
+        state = "over" if left < 0 else ("warn" if share >= 0.8 else "ok")
+        result.append({"category": category, "budget": budget, "spent": used, "left": left, "share": share,
+                       "per_day": round(max(left, 0) / days, 2), "state": state})
+    return sorted(result, key=lambda row: -row["share"])
+
+
+def daily_allowance(savings, budgets, today=None):
+    """Wie viel man pro Tag noch ausgeben kann: Rest aller Budgets / übrige Tage im Monat."""
+    today = today or date.today()
+    left = sum(max(row["left"], 0) for row in budget_status(savings, budgets, today))
+    return round(left / days_left_in_month(today), 2)

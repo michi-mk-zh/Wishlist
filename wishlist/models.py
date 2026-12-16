@@ -76,9 +76,10 @@ class Saving:
     amount: float  # positiv = Einnahme, negativ = Ausgabe
     source: str
     note: str = ""
-    auto: bool = False  # True = automatisch eingetragen (wiederkehrende Einnahme)
+    auto: bool = False  # True = automatisch eingetragen (wiederkehrende Einnahme/Ausgabe)
+    category: str = ""  # nur bei Ausgaben, z.B. "Ausgang"
 
-    FIELDS = ["date", "amount", "source", "note", "auto"]
+    FIELDS = ["date", "amount", "source", "note", "auto", "category"]
 
     @classmethod
     def from_row(cls, row):
@@ -89,6 +90,7 @@ class Saving:
             source=row["source"],
             note=row.get("note") or "",
             auto=row.get("auto") == "yes",
+            category=row.get("category") or "",
         )
 
     def to_row(self):
@@ -99,20 +101,23 @@ class Saving:
             "source": self.source,
             "note": self.note,
             "auto": "yes" if self.auto else "no",
+            "category": self.category,
         }
 
 
 @dataclass
 class Recurring:
-    """Eine wiederkehrende Einnahme aus recurring.csv, z.B. jede Woche 20 CHF Taschengeld."""
+    """Etwas Wiederkehrendes aus recurring.csv: Einnahme (z.B. jede Woche 20 CHF Taschengeld)
+    oder Ausgabe/Abo (Betrag negativ, z.B. jeden Monat −25 CHF Handy-Abo)."""
     id: int
-    amount: float
+    amount: float     # positiv = Einnahme, negativ = Ausgabe (Abo)
     source: str
     every: str        # "week" oder "month"
     next: date        # wann sie das nächste Mal eingetragen wird
     note: str = ""
+    category: str = ""
 
-    FIELDS = ["id", "amount", "source", "every", "next", "note"]
+    FIELDS = ["id", "amount", "source", "every", "next", "note", "category"]
 
     @classmethod
     def from_row(cls, row):
@@ -123,6 +128,7 @@ class Recurring:
             every=row["every"],
             next=date.fromisoformat(row["next"]),
             note=row.get("note") or "",
+            category=row.get("category") or "",
         )
 
     def to_row(self):
@@ -133,4 +139,5 @@ class Recurring:
             "every": self.every,
             "next": self.next.isoformat(),
             "note": self.note,
+            "category": self.category,
         }

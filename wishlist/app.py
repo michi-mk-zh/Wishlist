@@ -5,6 +5,7 @@ import sys
 import tkinter as tk
 import webbrowser
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
 from tkinter import ttk
 
@@ -16,12 +17,17 @@ from .logic import (
     add_item,
     add_recurring,
     add_saving,
+    all_categories,
     apply_recurring,
     available_for,
     balance,
     balance_by_month,
     bought_text,
+    budget_status,
+    category_of,
     chf,
+    daily_allowance,
+    days_left_in_month,
     days_text,
     delete_item,
     delete_recurring,
@@ -37,6 +43,7 @@ from .logic import (
     item_status,
     mark_bought,
     missing,
+    month_name,
     month_options,
     now_affordable,
     open_total,
@@ -47,7 +54,10 @@ from .logic import (
     reserve,
     reserved_total,
     search_items,
+    set_budget,
     sort_items,
+    spending_by_category,
+    subscription_costs,
     to_number,
     unmark_bought,
 )
@@ -71,6 +81,7 @@ from .theme import (
     OK_BUTTON_HOVER, OK_TITLE, ORANGE, PANEL, PANEL_BORDER, QUICK, QUICK_HOVER, RED, RED_BORDER, RED_HOVER,
     RED_TEXT, ROW_EVEN, ROW_ODD, TEXT, TOAST_BG, TOAST_BORDER, WELCOME_BG, apply_ctk_theme, is_dark, now,
     DISABLED_BG, DISABLED_BORDER, DISABLED_TEXT, EXPENSE_BAR, EXPENSE_ROWS, INCOME_BAR, INCOME_ROWS,
+    BUDGET_OK, BUDGET_OVER, BUDGET_WARN, CATEGORY_COLORS,
 )
 from .widgets import Tooltip, make_icon
 
@@ -167,6 +178,7 @@ class WishlistApp(ctk.CTk):
         self.items = load_items(self.items_file)
         self.savings = load_savings(self.savings_file)
         self.recurring = load_recurring(self.recurring_file)
+        self.budgets = self.settings.setdefault("budgets", {})   # z.B. {"Ausgang": 150.0}
 
         # Wiederkehrende Einnahmen nachtragen, die seit dem letzten Start fällig waren
         self.auto_added = apply_recurring(self.recurring, self.savings)
@@ -531,6 +543,7 @@ class WishlistApp(ctk.CTk):
         self.tabs.pack(fill="y", expand=True)
         add_tab = self.tabs.add("Wunsch hinzufügen")
         money_tab = self.tabs.add("Geld erfassen")
+        budget_tab = self.tabs.add("Budget")
 
         # --- Tab 1: Wunsch hinzufügen (scrollbar, falls das Fenster niedrig ist) ---
         # feste Farbe statt "transparent", sonst haben die Beschriftungen im hellen Modus schwarze Kästen
@@ -577,9 +590,17 @@ class WishlistApp(ctk.CTk):
         # --- Tab 2: Geld erfassen (auch scrollbar) ---
         money = ctk.CTkScrollableFrame(money_tab, fg_color=PANEL)
         money.pack(fill="both", expand=True)
-        self.money_type = ctk.CTkSegmentedButton(money, values=["Einnahme", "Ausgabe"])
+        self.money_type = ctk.CTkSegmentedButton(money, values=["Einnahme", "Ausgabe"], command=self.on_money_type)
         self.money_type.set("Einnahme")
         self.money_type.pack(fill="x", padx=10, pady=(10, 0))
+
+        # Kategorie: nur bei Ausgaben sichtbar. CTkComboBox = Liste zum Auswählen, man darf aber auch tippen.
+        self.category_box = ctk.CTkFrame(money, fg_color="transparent")
+        ctk.CTkLabel(self.category_box, text="Kategorie (auswählen oder eigene eintippen)",
+                     text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
+        self.category_combo = ctk.CTkComboBox(self.category_box, values=all_categories([]), height=36)
+        self.category_combo.set("Sonstiges")
+        self.category_combo.pack(fill="x", padx=10)
 
         self.amount_entry = self.make_field(money, "Betrag (CHF)", "z.B. 20")
         self.source_entry = self.make_field(money, "Quelle", "z.B. Taschengeld")
@@ -599,10 +620,40 @@ class WishlistApp(ctk.CTk):
         for entry in (self.amount_entry, self.source_entry, self.money_note_entry):
             entry.bind("<Return>", lambda event: self.on_add_money())
 
-        ctk.CTkLabel(money, text="Wiederkehrende Einnahmen",
-                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=10, pady=(6, 4))
+        ctk.CTkLabel(money, text="Wiederkehrend: Einnahmen und Abos",
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=10, pady=(6, 0))
+        self.subscription_label = ctk.CTkLabel(money, text="", anchor="w", justify="left", wraplength=280)
+        self.subscription_label.pack(fill="x", padx=10, pady=(0, 4))
         self.recurring_box = ctk.CTkFrame(money, fg_color="transparent")
         self.recurring_box.pack(fill="x", padx=6)
+
+        self.build_budget_tab(budget_tab)
+
+    def build_budget_tab(self, tab):
+        """Tab "Budget": wie viel man pro Monat für eine Kategorie ausgeben will."""
+        budget = ctk.CTkScrollableFrame(tab, fg_color=PANEL)
+        budget.pack(fill="both", expand=True)
+        self.budget_head = ctk.CTkLabel(budget, text="", text_color=GREY_TEXT, anchor="w")
+        self.budget_head.pack(fill="x", padx=10, pady=(10, 0))
+        self.budget_day = ctk.CTkLabel(budget, text="", anchor="w", font=ctk.CTkFont(size=24, weight="bold"))
+        self.budget_day.pack(fill="x", padx=10)
+        self.budget_day_caption = ctk.CTkLabel(budget, text="", text_color=GREY_TEXT, anchor="w", justify="left",
+                                               wraplength=280, font=ctk.CTkFont(size=13))
+        self.budget_day_caption.pack(fill="x", padx=10)
+
+        self.budget_list = ctk.CTkFrame(budget, fg_color="transparent")
+        self.budget_list.pack(fill="x", padx=6, pady=(8, 0))
+
+        ctk.CTkLabel(budget, text="Budget festlegen (pro Monat)",
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=10, pady=(14, 0))
+        ctk.CTkLabel(budget, text="Kategorie", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(6, 2))
+        self.budget_combo = ctk.CTkComboBox(budget, values=all_categories([]), height=36)
+        self.budget_combo.set("Ausgang")
+        self.budget_combo.pack(fill="x", padx=10)
+        self.budget_entry = self.make_field(budget, "Betrag pro Monat (CHF, 0 = löschen)", "z.B. 150")
+        self.budget_entry.bind("<Return>", lambda event: self.on_set_budget())
+        ctk.CTkButton(budget, text="Speichern", height=40, image=make_icon("check"), compound="left",
+                      command=self.on_set_budget).pack(fill="x", padx=10, pady=(12, 10))
 
     def make_field(self, parent, label, placeholder, padx=10, wrap=320):
         """Beschriftung + Eingabefeld untereinander. Gibt das Eingabefeld zurück.
@@ -780,6 +831,7 @@ class WishlistApp(ctk.CTk):
         self.update_table()
         self.update_buttons()
         self.update_recurring()
+        self.update_budget()
         self.ledger_view.fill()
 
     def update_summary(self):
@@ -993,9 +1045,17 @@ class WishlistApp(ctk.CTk):
             self.money_box.pack(fill="x", padx=16, pady=(10, 14), after=self.actions)
 
     def update_recurring(self):
-        """Liste "Wiederkehrende Einnahmen" im Tab Geld erfassen."""
+        """Liste "Wiederkehrend: Einnahmen und Abos" im Tab Geld erfassen."""
         for child in self.recurring_box.winfo_children():
             child.destroy()
+        names = all_categories(self.savings, self.budgets)
+        self.category_combo.configure(values=names)
+        monthly, yearly = subscription_costs(self.recurring)
+        if monthly:
+            self.subscription_label.configure(
+                text=f"Deine Abos kosten {chf(monthly)} CHF pro Monat = {chf(yearly)} CHF pro Jahr")
+        else:
+            self.subscription_label.configure(text="")
         if not self.recurring:
             ctk.CTkLabel(self.recurring_box, text="Noch keine. Wähle oben „Jede Woche“ oder „Jeden Monat“.",
                          text_color=GREY_TEXT, font=ctk.CTkFont(size=13), wraplength=320,
@@ -1004,7 +1064,11 @@ class WishlistApp(ctk.CTk):
         for entry in self.recurring:
             row = ctk.CTkFrame(self.recurring_box, fg_color=ROW_ODD)
             row.pack(fill="x", pady=2)
-            ctk.CTkLabel(row, text=f"+{chf(entry.amount)}", text_color=GREEN,
+            if entry.amount > 0:
+                text, color = f"↑ +{chf(entry.amount)}", GREEN
+            else:
+                text, color = f"↓ {chf(entry.amount)}", ORANGE
+            ctk.CTkLabel(row, text=text, text_color=color,
                          font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(10, 6))
             ctk.CTkLabel(row, text=recurring_text(entry), font=ctk.CTkFont(size=13), wraplength=200,
                          justify="left", anchor="w").pack(side="left", fill="x", expand=True, pady=4)
@@ -1130,11 +1194,30 @@ class WishlistApp(ctk.CTk):
         delete_item(self.items, item.id)
         self.done(before, f"{item.name} gelöscht")
 
+    def on_money_type(self, value):
+        """Einnahme/Ausgabe umgeschaltet: Kategorie nur bei Ausgaben zeigen."""
+        if value == "Ausgabe":
+            self.category_box.pack(fill="x", after=self.money_type)
+        else:
+            self.category_box.pack_forget()
+        self.on_repeat(self.repeat_switch.get())
+
     def on_repeat(self, value):
         """Hinweis unter "Wiederholen?"."""
-        texts = {"Einmal": "", "Jede Woche": "Wird ab jetzt jede Woche am selben Wochentag eingetragen.",
-                 "Jeden Monat": "Wird ab jetzt jeden Monat am selben Tag eingetragen."}
+        what = "Abo: wird" if self.money_type.get() == "Ausgabe" else "Wird"
+        texts = {"Einmal": "", "Jede Woche": f"{what} ab jetzt jede Woche am selben Wochentag eingetragen.",
+                 "Jeden Monat": f"{what} ab jetzt jeden Monat am selben Tag eingetragen."}
         self.repeat_hint.configure(text=texts[value])
+
+    def budget_warning(self, category):
+        """Kurzer Hinweis, wenn das Budget dieser Kategorie fast aufgebraucht oder überzogen ist."""
+        for row in budget_status(self.savings, self.budgets):
+            if row["category"] == category:
+                if row["state"] == "over":
+                    return f" · ⚠ Budget {category} überzogen um {chf(-row['left'])} CHF"
+                if row["state"] == "warn":
+                    return f" · ⚠ Budget {category}: nur noch {chf(row['left'])} CHF"
+        return ""
 
     def on_add_money(self):
         fields = {"Betrag": self.amount_entry, "So viel Geld": self.amount_entry, "Wiederholen": self.amount_entry,
@@ -1147,14 +1230,15 @@ class WishlistApp(ctk.CTk):
             amount = to_number(self.amount_entry.get(), "Betrag")
             if amount <= 0:
                 raise ValueError("Betrag muss grösser als 0 sein.")
+            category = ""
             if self.money_type.get() == "Ausgabe":
-                if every:
-                    raise ValueError("Wiederholen geht nur bei Einnahmen.")
                 amount = -amount
+                category = self.category_combo.get().strip() or "Sonstiges"
             add_saving(self.savings, amount, self.source_entry.get(), self.money_note_entry.get(),
-                       reserved=reserved_total(self.items))
+                       reserved=reserved_total(self.items), category=category)
             if every:
-                add_recurring(self.recurring, amount, self.source_entry.get(), every, self.money_note_entry.get())
+                add_recurring(self.recurring, amount, self.source_entry.get(), every, self.money_note_entry.get(),
+                              category=category)
         except ValueError as error:
             self.show_error_at(str(error), fields)
             return
@@ -1168,6 +1252,8 @@ class WishlistApp(ctk.CTk):
         message = f"{sign}{chf(amount)} CHF eingetragen"
         if every:
             message += f" · ab jetzt {EVERY[every]}"
+        if category:
+            message += f" ({category})" + self.budget_warning(category)
         self.done(before, message)
 
     def on_delete_recurring(self, entry):
@@ -1232,6 +1318,69 @@ class WishlistApp(ctk.CTk):
         freed = finish_item(self.items, item.id)
         self.done(before, f"{item.name} erledigt (bezahlt: {chf(item.price)}) · {chf(freed)} CHF wieder frei")
 
+    def update_budget(self):
+        """Tab "Budget" neu anzeigen."""
+        for child in self.budget_list.winfo_children():
+            child.destroy()
+        self.budget_combo.configure(values=all_categories(self.savings, self.budgets))
+        today = date.today()
+        days = days_left_in_month(today)
+        self.budget_head.configure(text=f"{month_name(today)} · noch {plural(days, 'Tag', 'Tage')}")
+        rows = budget_status(self.savings, self.budgets)
+        if not rows:
+            self.budget_day.configure(text="Noch kein Budget")
+            self.budget_day_caption.configure(text="Lege unten fest, wie viel du pro Monat ausgeben willst, "
+                                                   "z.B. Ausgang 150 CHF.")
+            return
+        self.budget_day.configure(text=f"{chf(daily_allowance(self.savings, self.budgets))} CHF pro Tag")
+        self.budget_day_caption.configure(text="kannst du bis Ende Monat noch ausgeben (alle Budgets zusammen)")
+
+        for row in rows:
+            box = ctk.CTkFrame(self.budget_list, fg_color=ROW_ODD)
+            box.pack(fill="x", pady=3)
+            top = ctk.CTkFrame(box, fg_color="transparent")
+            top.pack(fill="x", padx=10, pady=(6, 0))
+            ctk.CTkLabel(top, text=row["category"], font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
+            ctk.CTkButton(top, text="×", width=28, height=28, fg_color="transparent", hover_color=HOVER,
+                          text_color=GREY_TEXT, command=lambda c=row["category"]: self.on_remove_budget(c)
+                          ).pack(side="right")
+            ctk.CTkLabel(top, text=f"{chf(row['spent'])} von {chf(row['budget'])}").pack(side="right", padx=6)
+            color = {"ok": BUDGET_OK, "warn": BUDGET_WARN, "over": BUDGET_OVER}[row["state"]]
+            bar = ctk.CTkProgressBar(box, height=10, progress_color=color)
+            bar.set(min(1.0, row["share"]))
+            bar.pack(fill="x", padx=10, pady=(4, 0))
+            # Symbol + Text, nicht nur die Farbe des Balkens
+            if row["state"] == "over":
+                text, text_color = f"! überzogen um {chf(-row['left'])} CHF", RED_TEXT
+            elif row["state"] == "warn":
+                text, text_color = f"⚠ fast aufgebraucht · noch {chf(row['left'])} CHF", ORANGE
+            else:
+                text, text_color = f"✓ noch {chf(row['left'])} CHF · {chf(row['per_day'])} pro Tag", GREEN
+            ctk.CTkLabel(box, text=text, text_color=text_color, anchor="w",
+                         font=ctk.CTkFont(size=13, weight="bold")).pack(fill="x", padx=10, pady=(2, 6))
+
+    def on_set_budget(self):
+        self.clear_field_error(self.budget_entry)
+        category = self.budget_combo.get()
+        try:
+            set_budget(self.budgets, category, self.budget_entry.get())
+        except ValueError as error:
+            self.show_field_error(self.budget_entry, str(error))
+            return
+        save_settings(self.settings_file, self.settings)
+        clear_entry(self.budget_entry)
+        self.update_budget()
+        if category.strip() in self.budgets:
+            self.show_toast(f"Budget {category.strip()}: {chf(self.budgets[category.strip()])} CHF pro Monat")
+        else:
+            self.show_toast(f"Budget {category.strip()} gelöscht")
+
+    def on_remove_budget(self, category):
+        set_budget(self.budgets, category, 0)
+        save_settings(self.settings_file, self.settings)
+        self.update_budget()
+        self.show_toast(f"Budget {category} gelöscht")
+
     def delete_entry(self, index):
         """Löscht einen Kassenbuch-Eintrag. Wirft ValueError, wenn das nicht geht."""
         before = self.snapshot()
@@ -1245,9 +1394,9 @@ class LedgerView(ctk.CTkFrame):
     """Das Kassenbuch: Diagramm oben, Filter und Suche, alle Einträge, Einträge löschen."""
 
     # (Schlüssel, Überschrift, Ausrichtung, Breite, darf breiter werden)
-    COLUMNS = (("date", "Datum", "w", 110, False), ("kind", "Art", "w", 130, False),
-               ("source", "Quelle", "w", 180, True), ("note", "Notiz", "w", 240, True),
-               ("amount", "Betrag (CHF)", "e", 140, False))
+    COLUMNS = (("date", "Datum", "w", 100, False), ("kind", "Art", "w", 115, False),
+               ("category", "Kategorie", "w", 130, False), ("source", "Quelle", "w", 160, True),
+               ("note", "Notiz", "w", 200, True), ("amount", "Betrag (CHF)", "e", 130, False))
 
     def __init__(self, parent, app):
         super().__init__(parent, border_width=1)
@@ -1256,15 +1405,17 @@ class LedgerView(ctk.CTkFrame):
         self.kind = "Alle"
         self.month = ""                 # "" = alle Monate, sonst z.B. "2026-12"
         self.month_keys = {"Alle Monate": ""}
+        self.category = ""              # "" = alle Kategorien
         scale = ctk.ScalingTracker.get_widget_scaling(self)
 
         # --- Kopf: Titel + Diagramm-Art ---
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=16, pady=(12, 0))
         ctk.CTkLabel(top, text="Kassenbuch", font=ctk.CTkFont(size=17, weight="bold")).pack(side="left")
-        chart_switch = ctk.CTkSegmentedButton(top, values=["Balken", "Kontostand"], command=self.on_chart_mode)
-        chart_switch.set(self.chart_mode)
-        chart_switch.pack(side="right")
+        self.chart_switch = ctk.CTkSegmentedButton(top, values=["Balken", "Kontostand", "Kategorien"],
+                                                   command=self.on_chart_mode)
+        self.chart_switch.set(self.chart_mode)
+        self.chart_switch.pack(side="right")
 
         # --- Diagramm (normales tk.Canvas: darauf kann man Rechtecke, Linien und Text zeichnen) ---
         self.chart = tk.Canvas(self, height=int(170 * scale), highlightthickness=0)
@@ -1278,8 +1429,11 @@ class LedgerView(ctk.CTkFrame):
                                              command=self.on_kind)
         kind_switch.set(self.kind)
         kind_switch.pack(side="left")
-        self.month_menu = ctk.CTkOptionMenu(filters, values=["Alle Monate"], command=self.on_month, width=160)
-        self.month_menu.pack(side="left", padx=10)
+        self.month_menu = ctk.CTkOptionMenu(filters, values=["Alle Monate"], command=self.on_month, width=150)
+        self.month_menu.pack(side="left", padx=(10, 0))
+        self.category_menu = ctk.CTkOptionMenu(filters, values=["Alle Kategorien"], command=self.on_category,
+                                               width=160)
+        self.category_menu.pack(side="left", padx=10)
         self.search_entry = ctk.CTkEntry(filters, placeholder_text="Suchen … z.B. Papa")
         self.search_entry.pack(side="left", fill="x", expand=True)
         self.search_entry.bind("<KeyRelease>", lambda event: self.fill_table())
@@ -1302,7 +1456,7 @@ class LedgerView(ctk.CTkFrame):
         box = ctk.CTkFrame(self, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=16, pady=(4, 0))
         # Betrag ganz rechts (wie in einem echten Kassenbuch) – so klebt er nicht an der Quelle
-        self.entries = ttk.Treeview(box, columns=("date", "kind", "source", "note", "amount"),
+        self.entries = ttk.Treeview(box, columns=("date", "kind", "category", "source", "note", "amount"),
                                     show="headings", selectmode="browse")
         for key, text, anchor, width, stretch in self.COLUMNS:
             self.entries.heading(key, text=text + ("  " if anchor == "e" else ""), anchor=anchor)
@@ -1345,7 +1499,9 @@ class LedgerView(ctk.CTkFrame):
         column = width / len(months)
         canvas.create_line(0, height - bottom, width, height - bottom, fill=now(BORDER))
 
-        if self.chart_mode == "Balken":
+        if self.chart_mode == "Kategorien":
+            self.draw_donut(canvas, width, height, scale, small, normal)
+        elif self.chart_mode == "Balken":
             # Legende oben links: Kästchen + Wort
             box = int(12 * scale)
             x = int(4 * scale)
@@ -1386,6 +1542,62 @@ class LedgerView(ctk.CTkFrame):
             for x, y in points:
                 canvas.create_oval(x - r, y - r, x + r, y + r, fill=now(LINK), width=0)
 
+    def draw_donut(self, canvas, width, height, scale, small, normal):
+        """Kreisdiagramm "Wohin geht mein Geld?" für den gewählten Monat (oder alles).
+
+        Klick auf ein Stück oder auf die Legende = nur diese Kategorie in der Tabelle zeigen.
+        """
+        canvas.delete("all")
+        background = now(self.cget("fg_color"))
+        data = spending_by_category(self.app.savings, self.month)
+        title = "Ausgaben " + (next(n for n, k in self.month_keys.items() if k == self.month)
+                               if self.month else "gesamt")
+        canvas.create_text(4, 4, text=title, anchor="nw", fill=now(TEXT),
+                           font=("Segoe UI", -int(14 * scale), "bold"))
+        if not data:
+            canvas.create_text(width / 2, height / 2, text="Noch keine Ausgaben in diesem Zeitraum",
+                               fill=now(GREY_TEXT), font=normal)
+            return
+        # Mehr als 7 Kategorien -> der Rest wird zu "Andere" zusammengefasst
+        if len(data) > 7:
+            data = data[:6] + [("Andere", sum(total for name, total in data[6:]))]
+        total = sum(amount for name, amount in data)
+
+        radius = (height - int(34 * scale)) / 2
+        cx, cy = int(20 * scale) + radius, int(26 * scale) + radius
+        start = 90                                   # oben beginnen, im Uhrzeigersinn
+        line = int(20 * scale)
+        legend_x = cx + radius + int(40 * scale)
+        legend_y = cy - len(data) * line / 2
+        for i, (name, amount) in enumerate(data):
+            color = CATEGORY_COLORS[i % len(CATEGORY_COLORS)]
+            extent = -360 * amount / total
+            if abs(extent) >= 359.99:
+                extent = -359.99                     # ein ganzer Kreis lässt sich als Bogen nicht zeichnen
+            tag = f"cat{i}"
+            selected = self.category == name
+            canvas.create_arc(cx - radius, cy - radius, cx + radius, cy + radius, start=start, extent=extent,
+                              fill=color, outline=now(TEXT) if selected else background,
+                              width=3 if selected else 2, style="pieslice", tags=(tag,))
+            start += extent
+            # Legende: Kästchen, Name, Betrag und Prozent – so ist es auch ohne Farben lesbar
+            y = legend_y + i * line
+            canvas.create_rectangle(legend_x, y - 6 * scale, legend_x + 12 * scale, y + 6 * scale,
+                                    fill=color, width=0, tags=(tag,))
+            weight = "bold" if selected else "normal"
+            canvas.create_text(legend_x + 20 * scale, y, text=name, anchor="w", fill=now(TEXT),
+                               font=("Segoe UI", -int(13 * scale), weight), tags=(tag,))
+            canvas.create_text(legend_x + 190 * scale, y, text=f"{chf(amount)}  ({amount / total * 100:.0f} %)",
+                               anchor="w", fill=now(TEXT), font=("Segoe UI", -int(13 * scale), weight), tags=(tag,))
+            canvas.tag_bind(tag, "<Button-1>", lambda event, n=name: self.set_category(n))
+        # Loch in der Mitte (Donut) mit der Summe
+        inner = radius * 0.55
+        canvas.create_oval(cx - inner, cy - inner, cx + inner, cy + inner, fill=background, width=0)
+        canvas.create_text(cx, cy, text=f"{chf(total)}\nCHF", fill=now(TEXT), justify="center",
+                           font=("Segoe UI", -int(13 * scale), "bold"))
+        canvas.create_text(legend_x, height - 4, text="Klick auf eine Kategorie = nur diese Einträge zeigen",
+                           anchor="sw", fill=now(GREY_TEXT), font=small)
+
     # ---------- Filter und Tabelle ----------
 
     def on_kind(self, kind):
@@ -1394,6 +1606,18 @@ class LedgerView(ctk.CTkFrame):
 
     def on_month(self, label):
         self.month = self.month_keys.get(label, "")
+        self.draw_chart()       # das Kreisdiagramm zeigt den gewählten Monat
+        self.fill_table()
+
+    def on_category(self, label):
+        self.category = "" if label == "Alle Kategorien" else label
+        self.fill_table()
+
+    def set_category(self, category):
+        """Klick auf ein Stück im Kreisdiagramm: nur diese Kategorie anzeigen (nochmals klicken = alle)."""
+        self.category = "" if self.category == category else category
+        self.category_menu.set(self.category or "Alle Kategorien")
+        self.draw_chart()
         self.fill_table()
 
     def fill(self):
@@ -1405,11 +1629,16 @@ class LedgerView(ctk.CTkFrame):
         if self.month not in self.month_keys.values():
             self.month = ""
         self.month_menu.set(next(name for name, key in self.month_keys.items() if key == self.month))
+        categories = [name for name, total in spending_by_category(self.app.savings)]
+        self.category_menu.configure(values=["Alle Kategorien"] + categories)
+        if self.category and self.category not in categories:
+            self.category = ""
+        self.category_menu.set(self.category or "Alle Kategorien")
         self.draw_chart()
         self.fill_table()
 
     def fill_table(self):
-        shown = filter_savings(self.app.savings, self.kind, self.month, self.search_entry.get())
+        shown = filter_savings(self.app.savings, self.kind, self.month, self.search_entry.get(), self.category)
         self.entries.delete(*self.entries.get_children())
         # iid = Stelle in der Liste app.savings – so wissen wir beim Löschen, welcher Eintrag gemeint ist
         for number, (index, saving) in enumerate(reversed(shown)):
@@ -1423,7 +1652,8 @@ class LedgerView(ctk.CTkFrame):
             else:
                 source = saving.source + ("  ↻" if saving.auto else "")
             self.entries.insert("", "end", iid=str(index), tags=tags, values=(
-                saving.date.strftime("%d.%m.%Y"), kind, source, saving.note,
+                saving.date.strftime("%d.%m.%Y"), kind, category_of(saving) if saving.amount < 0 else "",
+                source, saving.note,
                 sign + chf(saving.amount) + "  "))   # 2 Leerzeichen Abstand zum Rand
 
         income = sum(s.amount for i, s in shown if s.amount > 0)

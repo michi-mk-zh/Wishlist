@@ -73,6 +73,14 @@ EXPENSE_BAR = ("#d9822b", "#f0a35a")
 TOAST_BORDER = "#444444"
 
 
+# Farben für die Kategorien im Kreisdiagramm ("Okabe-Ito": gut unterscheidbar, auch bei Farbschwäche)
+CATEGORY_COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999"]
+# Budget-Balken: normal / fast aufgebraucht / überzogen
+BUDGET_OK = ("#1f6aa5", "#3b8ed0")
+BUDGET_WARN = ("#c26a10", "#f0a35a")
+BUDGET_OVER = ("#c0392b", "#e0605a")
+
+
 def apply_ctk_theme():
     """Ändert die Grundfarben von CustomTkinter, BEVOR Widgets gebaut werden.
 
