@@ -80,9 +80,10 @@ class Saving:
     source: str
     note: str = ""
     auto: bool = False  # True = automatisch eingetragen (wiederkehrende Einnahme/Ausgabe)
-    category: str = ""  # nur bei Ausgaben, z.B. "Ausgang"
+    category: str = ""  # z.B. "Ausgang"
+    ref: str = ""       # gehört zu etwas anderem, z.B. "loan:3" = zum verliehenen Geld Nr. 3
 
-    FIELDS = ["date", "amount", "source", "note", "auto", "category"]
+    FIELDS = ["date", "amount", "source", "note", "auto", "category", "ref"]
 
     @classmethod
     def from_row(cls, row):
@@ -94,6 +95,7 @@ class Saving:
             note=row.get("note") or "",
             auto=row.get("auto") == "yes",
             category=row.get("category") or "",
+            ref=row.get("ref") or "",
         )
 
     def to_row(self):
@@ -105,6 +107,7 @@ class Saving:
             "note": self.note,
             "auto": "yes" if self.auto else "no",
             "category": self.category,
+            "ref": self.ref,
         }
 
 
@@ -143,4 +146,49 @@ class Recurring:
             "next": self.next.isoformat(),
             "note": self.note,
             "category": self.category,
+        }
+
+
+@dataclass
+class Loan:
+    """Verliehenes oder geliehenes Geld aus loans.csv.
+
+    kind "lent":     ich habe jemandem Geld gegeben – die Person schuldet es mir
+    kind "borrowed": ich habe Geld bekommen – ich schulde es der Person
+    """
+    id: int
+    person: str
+    amount: float
+    kind: str
+    date: date
+    note: str = ""
+    repaid: float = 0.0   # so viel ist schon zurückbezahlt
+
+    FIELDS = ["id", "person", "amount", "kind", "date", "note", "repaid"]
+
+    def open_amount(self):
+        """Was noch offen ist."""
+        return round(self.amount - self.repaid, 2)
+
+    @classmethod
+    def from_row(cls, row):
+        return cls(
+            id=int(row["id"]),
+            person=row["person"],
+            amount=float(row["amount"]),
+            kind=row["kind"],
+            date=date.fromisoformat(row["date"]),
+            note=row.get("note") or "",
+            repaid=float(row.get("repaid") or 0),
+        )
+
+    def to_row(self):
+        return {
+            "id": str(self.id),
+            "person": self.person,
+            "amount": f"{self.amount:.2f}",
+            "kind": self.kind,
+            "date": self.date.isoformat(),
+            "note": self.note,
+            "repaid": f"{self.repaid:.2f}",
         }

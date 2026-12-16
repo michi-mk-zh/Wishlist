@@ -1,0 +1,421 @@
+"""Was die Kassenbuch-Ansicht im Hauptfenster auslöst (bearbeiten, löschen, exportieren)."""
+
+import math
+import tkinter as tk
+from datetime import date
+from pathlib import Path
+from tkinter import filedialog, ttk
+
+import customtkinter as ctk
+
+from ..export import export_csv, export_xlsx
+from ..logic import (
+    balance_by_month, category_of, delete_saving, edit_saving, filter_savings, month_options,
+    set_saving_category, source_label, spending_by_category,
+)
+from .dialogs import EntryDialog
+from .helpers import HIDDEN, plural, set_enabled, show_chf
+from .theme import (
+    BORDER, CATEGORY_COLORS, EXPENSE_BAR, EXPENSE_ROWS, GREY_TEXT, HOVER, INCOME_BAR, INCOME_ROWS, LINK,
+    now, RED_BORDER, RED_HOVER, RED_TEXT, TEXT,
+)
+from .widgets import make_icon
+
+
+class LedgerActionsMixin:
+    """Was die Kassenbuch-Ansicht im Hauptfenster auslöst (bearbeiten, löschen, exportieren).
+
+    Teil von WishlistApp (siehe app.py) – darum ist self hier das Hauptfenster.
+    """
+
+    def set_entry_category(self, index, category):
+        """Kategorie eines Kassenbuch-Eintrags ändern (vom Kassenbuch aufgerufen)."""
+        before = self.snapshot()
+        set_saving_category(self.savings, index, category)
+        self.remember_category(category.strip())
+        self.done(before, f"Kategorie geändert: {category.strip()}")
+
+    def edit_entry(self, index, day, amount, source, note, category):
+        """Kassenbuch-Eintrag ändern (vom Bearbeiten-Fenster). Gibt die neue Stelle zurück."""
+        before = self.snapshot()
+        new_index = edit_saving(self.items, self.savings, index, day, amount, source, note, category)
+        self.remember_category(category.strip())
+        self.done(before, "Eintrag geändert")
+        return new_index
+
+    def on_export(self):
+        """Die angezeigten Kassenbuch-Einträge (und alle Wünsche) als Excel- oder CSV-Datei speichern."""
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Exportieren", defaultextension=".xlsx",
+            initialfile=f"Wishlist_{date.today().strftime('%Y-%m-%d')}.xlsx",
+            filetypes=[("Excel-Datei", "*.xlsx"), ("CSV-Datei (für Excel)", "*.csv")])
+        if not path:
+            return   # Abbrechen gedrückt
+        shown = [saving for index, saving in self.ledger_view.shown]
+        try:
+            if path.lower().endswith(".csv"):
+                export_csv(path, shown)
+            else:
+                export_xlsx(path, shown, self.items)
+        except PermissionError:
+            self.show_toast("Speichern ging nicht – ist die Datei vielleicht in Excel offen?", ok=False)
+            return
+        except ImportError:
+            self.show_toast("Für Excel fehlt das Paket openpyxl: pip install openpyxl", ok=False)
+            return
+        self.show_toast(f"Exportiert: {Path(path).name} ({plural(len(shown), 'Eintrag', 'Einträge')})")
+
+    def delete_entry(self, index):
+        """Löscht einen Kassenbuch-Eintrag. Wirft ValueError, wenn das nicht geht."""
+        before = self.snapshot()
+        saving = self.savings[index]
+        changed = delete_saving(self.items, self.savings, index, self.loans)
+        sign = "+" if saving.amount > 0 else ""
+        what = source_label(saving)
+        message = f"Eintrag {sign}{show_chf(saving.amount)} CHF ({what}) gelöscht"
+        if changed:
+            message += f" · {changed}"
+        self.done(before, message)
+
+
+class LedgerView(ctk.CTkFrame):
+    """Das Kassenbuch: Diagramm oben, Filter und Suche, alle Einträge, Einträge löschen."""
+
+    # (Schlüssel, Überschrift, Ausrichtung, Breite, darf breiter werden)
+    COLUMNS = (("date", "Datum", "w", 100, False), ("kind", "Art", "w", 115, False),
+               ("category", "Kategorie", "w", 130, False), ("source", "Quelle", "w", 160, True),
+               ("note", "Notiz", "w", 200, True), ("amount", "Betrag (CHF)", "e", 130, False))
+
+    def __init__(self, parent, app):
+        super().__init__(parent, border_width=1)
+        self.app = app
+        self.chart_mode = "Balken"
+        self.kind = "Alle"
+        self.month = ""                 # "" = alle Monate, sonst z.B. "2026-12"
+        self.month_keys = {"Alle Monate": ""}
+        self.category = ""              # "" = alle Kategorien
+        scale = ctk.ScalingTracker.get_widget_scaling(self)
+
+        # --- Kopf: Titel + Diagramm-Art ---
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.pack(fill="x", padx=16, pady=(12, 0))
+        ctk.CTkLabel(top, text="Kassenbuch", font=ctk.CTkFont(size=17, weight="bold")).pack(side="left")
+        self.chart_switch = ctk.CTkSegmentedButton(top, values=["Balken", "Kontostand", "Kategorien"],
+                                                   command=self.on_chart_mode)
+        self.chart_switch.set(self.chart_mode)
+        self.chart_switch.pack(side="right")
+        ctk.CTkButton(top, text="Exportieren …", height=30, width=120, command=app.on_export,
+                      fg_color="transparent", border_width=1, border_color=BORDER, text_color=TEXT,
+                      hover_color=HOVER).pack(side="right", padx=10)
+
+        # --- Diagramm (normales tk.Canvas: darauf kann man Rechtecke, Linien und Text zeichnen) ---
+        self.chart = tk.Canvas(self, height=int(170 * scale), highlightthickness=0)
+        self.chart.pack(fill="x", padx=16, pady=(8, 0))
+        self.chart.bind("<Configure>", lambda event: self.draw_chart())   # neu zeichnen, wenn sich die Grösse ändert
+
+        # --- Filter und Suche ---
+        filters = ctk.CTkFrame(self, fg_color="transparent")
+        filters.pack(fill="x", padx=16, pady=(10, 0))
+        kind_switch = ctk.CTkSegmentedButton(filters, values=["Alle", "Einnahmen", "Ausgaben"],
+                                             command=self.on_kind)
+        kind_switch.set(self.kind)
+        kind_switch.pack(side="left")
+        self.month_menu = ctk.CTkOptionMenu(filters, values=["Alle Monate"], command=self.on_month, width=150)
+        self.month_menu.pack(side="left", padx=(10, 0))
+        self.category_menu = ctk.CTkOptionMenu(filters, values=["Alle Kategorien"], command=self.on_category,
+                                               width=160)
+        self.category_menu.pack(side="left", padx=10)
+        self.search_entry = ctk.CTkEntry(filters, placeholder_text="Suchen … z.B. Papa")
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_entry.bind("<KeyRelease>", lambda event: self.fill_table())
+        self.summary = ctk.CTkLabel(self, text="", text_color=GREY_TEXT, anchor="w")
+        self.summary.pack(fill="x", padx=16, pady=(4, 0))
+
+        # Die Leiste unten zuerst packen, damit die Tabelle den restlichen Platz bekommt
+        bottom = ctk.CTkFrame(self, fg_color="transparent")
+        bottom.pack(side="bottom", fill="x", padx=16, pady=12)
+        self.delete_button = ctk.CTkButton(
+            bottom, text="Eintrag löschen", command=self.on_delete, height=40,
+            image=make_icon("trash", color=RED_TEXT), compound="left",
+            fg_color="transparent", border_width=1, border_color=RED_BORDER,
+            text_color=RED_TEXT, hover_color=RED_HOVER,
+        )
+        self.delete_button.pack(side="left")
+        self.edit_button = ctk.CTkButton(bottom, text="Bearbeiten …", height=40, width=120, command=self.on_edit,
+                                         fg_color="transparent", border_width=1, border_color=BORDER,
+                                         text_color=TEXT, hover_color=HOVER)
+        self.edit_button.pack(side="left", padx=(8, 0))
+        # Kategorie eines Eintrags nachträglich setzen (rechts in der unteren Leiste)
+        self.set_button = ctk.CTkButton(bottom, text="Kategorie setzen", height=40, width=140,
+                                        command=self.on_set_category)
+        self.set_button.pack(side="right")
+        self.set_combo = ctk.CTkComboBox(bottom, values=app.categories, height=40, width=170)
+        self.set_combo.set("")
+        self.set_combo.pack(side="right", padx=8)
+        self.hint = ctk.CTkLabel(bottom, text="", text_color=GREY_TEXT, anchor="w", justify="left", wraplength=380)
+        self.hint.pack(side="left", padx=12, fill="x", expand=True)
+
+        box = ctk.CTkFrame(self, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=16, pady=(4, 0))
+        # Betrag ganz rechts (wie in einem echten Kassenbuch) – so klebt er nicht an der Quelle
+        self.entries = ttk.Treeview(box, columns=("date", "kind", "category", "source", "note", "amount"),
+                                    show="headings", selectmode="browse")
+        for key, text, anchor, width, stretch in self.COLUMNS:
+            self.entries.heading(key, text=text + ("  " if anchor == "e" else ""), anchor=anchor)
+            self.entries.column(key, anchor=anchor, width=int(width * scale), stretch=stretch)
+        scrollbar = ctk.CTkScrollbar(box, command=self.entries.yview)
+        self.entries.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.entries.pack(side="left", fill="both", expand=True)
+        self.entries.bind("<<TreeviewSelect>>", lambda event: self.update_button())
+        self.entries.bind("<Double-Button-1>", lambda event: self.on_edit())
+        self.shown = []   # die gerade angezeigten Einträge (für den Export)
+        self.apply_theme()
+
+    def apply_theme(self):
+        """Farben, die nicht automatisch mitwechseln (Tabelle und Diagramm)."""
+        # Getönter Hintergrund + Spalte "Art" mit Pfeil – nicht nur grüne/orange Schrift
+        for number in (0, 1):
+            self.entries.tag_configure(f"income{number}", background=now(INCOME_ROWS[number]), foreground=now(TEXT))
+            self.entries.tag_configure(f"expense{number}", background=now(EXPENSE_ROWS[number]), foreground=now(TEXT))
+        self.draw_chart()
+
+    # ---------- Diagramm ----------
+
+    def on_chart_mode(self, mode):
+        self.chart_mode = mode
+        self.draw_chart()
+
+    def draw_chart(self):
+        """Zeichnet die letzten 6 Monate: Balken (Einnahmen/Ausgaben) oder die Kontostand-Linie."""
+        canvas = self.chart
+        canvas.delete("all")
+        canvas.configure(bg=now(self.cget("fg_color")))   # gleiche Farbe wie der Rahmen
+        scale = ctk.ScalingTracker.get_widget_scaling(self)
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        months = balance_by_month(self.app.savings, 6)
+        if width < 50 or not months:
+            return
+        small = ("Segoe UI", -int(12 * scale))
+        normal = ("Segoe UI", -int(13 * scale))
+        top, bottom = int(40 * scale), int(22 * scale)     # Platz für Legende/Zahlen oben und Monate unten
+        usable = height - top - bottom
+        column = width / len(months)
+        canvas.create_line(0, height - bottom, width, height - bottom, fill=now(BORDER))
+
+        if self.chart_mode == "Kategorien":
+            self.draw_donut(canvas, width, height, scale, small, normal)
+        elif self.chart_mode == "Balken":
+            # Legende oben links: Kästchen + Wort
+            box = int(12 * scale)
+            x = int(4 * scale)
+            for color, text in ((INCOME_BAR, "+ Einnahmen"), (EXPENSE_BAR, "− Ausgaben")):
+                canvas.create_rectangle(x, 4, x + box, 4 + box, fill=now(color), width=0)
+                label = canvas.create_text(x + box + 6, 4 + box / 2, text=text, anchor="w", fill=now(TEXT), font=normal)
+                x = canvas.bbox(label)[2] + int(18 * scale)
+
+            biggest = max(max(m["income"], -m["expense"]) for m in months) or 1
+            bar = min(int(26 * scale), column / 4)
+            for i, m in enumerate(months):
+                middle = column * i + column / 2
+                for value, color, x, sign in ((m["income"], INCOME_BAR, middle - bar - 2, "+"),
+                                              (-m["expense"], EXPENSE_BAR, middle + 2, "−")):
+                    # Wurzel-Skala: die 4'000 von Papa machen die kleinen Monate sonst unsichtbar
+                    bar_height = math.sqrt(value / biggest) * usable if value > 0 else 0
+                    y = height - bottom - bar_height
+                    canvas.create_rectangle(x, y, x + bar, height - bottom, fill=now(color), width=0)
+                    if value > 0:
+                        label = "•••" if HIDDEN["on"] else sign + f"{value:,.0f}".replace(",", "'")
+                        canvas.create_text(x + bar / 2, y - 2, text=label,
+                                           anchor="s", fill=now(TEXT), font=small)
+                canvas.create_text(middle, height - bottom + 4, text=m["label"], anchor="n",
+                                   fill=now(GREY_TEXT), font=normal)
+        else:
+            low = min(0, min(m["balance"] for m in months))
+            high = max(m["balance"] for m in months) or 1
+            points = []
+            for i, m in enumerate(months):
+                x = column * i + column / 2
+                y = height - bottom - (m["balance"] - low) / (high - low) * usable
+                points.append((x, y))
+                canvas.create_text(x, height - bottom + 4, text=m["label"], anchor="n",
+                                   fill=now(GREY_TEXT), font=normal)
+                canvas.create_text(x, y - 6, text=show_chf(m["balance"]), anchor="s", fill=now(TEXT), font=small)
+            canvas.create_line(*[value for point in points for value in point], fill=now(LINK),
+                               width=max(2, int(3 * scale)))
+            r = 4 * scale
+            for x, y in points:
+                canvas.create_oval(x - r, y - r, x + r, y + r, fill=now(LINK), width=0)
+
+    def draw_donut(self, canvas, width, height, scale, small, normal):
+        """Kreisdiagramm "Wohin geht mein Geld?" für den gewählten Monat (oder alles).
+
+        Klick auf ein Stück oder auf die Legende = nur diese Kategorie in der Tabelle zeigen.
+        """
+        canvas.delete("all")
+        background = now(self.cget("fg_color"))
+        data = spending_by_category(self.app.savings, self.month)
+        title = "Ausgaben " + (next(n for n, k in self.month_keys.items() if k == self.month)
+                               if self.month else "gesamt")
+        canvas.create_text(4, 4, text=title, anchor="nw", fill=now(TEXT),
+                           font=("Segoe UI", -int(14 * scale), "bold"))
+        if not data:
+            canvas.create_text(width / 2, height / 2, text="Noch keine Ausgaben in diesem Zeitraum",
+                               fill=now(GREY_TEXT), font=normal)
+            return
+        # Mehr als 7 Kategorien -> der Rest wird zu "Andere" zusammengefasst
+        if len(data) > 7:
+            data = data[:6] + [("Andere", sum(total for name, total in data[6:]))]
+        total = sum(amount for name, amount in data)
+
+        radius = (height - int(34 * scale)) / 2
+        cx, cy = int(20 * scale) + radius, int(26 * scale) + radius
+        start = 90                                   # oben beginnen, im Uhrzeigersinn
+        line = int(20 * scale)
+        legend_x = cx + radius + int(40 * scale)
+        legend_y = cy - len(data) * line / 2
+        for i, (name, amount) in enumerate(data):
+            color = CATEGORY_COLORS[i % len(CATEGORY_COLORS)]
+            extent = -360 * amount / total
+            if abs(extent) >= 359.99:
+                extent = -359.99                     # ein ganzer Kreis lässt sich als Bogen nicht zeichnen
+            tag = f"cat{i}"
+            selected = self.category == name
+            canvas.create_arc(cx - radius, cy - radius, cx + radius, cy + radius, start=start, extent=extent,
+                              fill=color, outline=now(TEXT) if selected else background,
+                              width=3 if selected else 2, style="pieslice", tags=(tag,))
+            start += extent
+            # Legende: Kästchen, Name, Betrag und Prozent – so ist es auch ohne Farben lesbar
+            y = legend_y + i * line
+            canvas.create_rectangle(legend_x, y - 6 * scale, legend_x + 12 * scale, y + 6 * scale,
+                                    fill=color, width=0, tags=(tag,))
+            weight = "bold" if selected else "normal"
+            canvas.create_text(legend_x + 20 * scale, y, text=name, anchor="w", fill=now(TEXT),
+                               font=("Segoe UI", -int(13 * scale), weight), tags=(tag,))
+            canvas.create_text(legend_x + 190 * scale, y, text=f"{show_chf(amount)}  ({amount / total * 100:.0f} %)",
+                               anchor="w", fill=now(TEXT), font=("Segoe UI", -int(13 * scale), weight), tags=(tag,))
+            canvas.tag_bind(tag, "<Button-1>", lambda event, n=name: self.set_category(n))
+        # Loch in der Mitte (Donut) mit der Summe
+        inner = radius * 0.55
+        canvas.create_oval(cx - inner, cy - inner, cx + inner, cy + inner, fill=background, width=0)
+        canvas.create_text(cx, cy, text=f"{show_chf(total)}\nCHF", fill=now(TEXT), justify="center",
+                           font=("Segoe UI", -int(13 * scale), "bold"))
+        canvas.create_text(legend_x, height - 4, text="Klick auf eine Kategorie = nur diese Einträge zeigen",
+                           anchor="sw", fill=now(GREY_TEXT), font=small)
+
+    # ---------- Filter und Tabelle ----------
+
+    def on_kind(self, kind):
+        self.kind = kind
+        self.fill_table()
+
+    def on_month(self, label):
+        self.month = self.month_keys.get(label, "")
+        self.draw_chart()       # das Kreisdiagramm zeigt den gewählten Monat
+        self.fill_table()
+
+    def on_category(self, label):
+        self.category = "" if label == "Alle Kategorien" else label
+        self.fill_table()
+
+    def set_category(self, category):
+        """Klick auf ein Stück im Kreisdiagramm: nur diese Kategorie anzeigen (nochmals klicken = alle)."""
+        self.category = "" if self.category == category else category
+        self.category_menu.set(self.category or "Alle Kategorien")
+        self.draw_chart()
+        self.fill_table()
+
+    def fill(self):
+        """Alles neu: Monatsauswahl, Diagramm, Tabelle (das Hauptfenster ruft das nach jeder Änderung auf)."""
+        self.month_keys = {"Alle Monate": ""}
+        for key, name in month_options(self.app.savings):
+            self.month_keys[name] = key
+        self.month_menu.configure(values=list(self.month_keys))
+        if self.month not in self.month_keys.values():
+            self.month = ""
+        self.month_menu.set(next(name for name, key in self.month_keys.items() if key == self.month))
+        categories = [name for name, total in spending_by_category(self.app.savings)]
+        self.category_menu.configure(values=["Alle Kategorien"] + categories)
+        if self.category and self.category not in categories:
+            self.category = ""
+        self.category_menu.set(self.category or "Alle Kategorien")
+        self.draw_chart()
+        self.fill_table()
+
+    def fill_table(self):
+        shown = filter_savings(self.app.savings, self.kind, self.month, self.search_entry.get(), self.category)
+        self.shown = shown
+        self.entries.delete(*self.entries.get_children())
+        # iid = Stelle in der Liste app.savings – so wissen wir beim Löschen, welcher Eintrag gemeint ist
+        for number, (index, saving) in enumerate(reversed(shown)):
+            tags = (("income" if saving.amount > 0 else "expense") + str(number % 2),)
+            kind = "↑ Einnahme" if saving.amount > 0 else "↓ Ausgabe"
+            sign = "+" if saving.amount > 0 else ""
+            source = source_label(saving) + ("  ↻" if saving.auto else "")
+            self.entries.insert("", "end", iid=str(index), tags=tags, values=(
+                saving.date.strftime("%d.%m.%Y"), kind, category_of(saving) if saving.amount < 0 else "",
+                source, saving.note,
+                sign + show_chf(saving.amount) + "  "))   # 2 Leerzeichen Abstand zum Rand
+
+        income = sum(s.amount for i, s in shown if s.amount > 0)
+        expense = sum(s.amount for i, s in shown if s.amount < 0)
+        total = income + expense
+        count = plural(len(shown), "Eintrag", "Einträge")
+        self.summary.configure(text=f"{count} · Einnahmen +{show_chf(income)} · Ausgaben {show_chf(expense)} · "
+                                    f"Saldo {'+' if total >= 0 else ''}{show_chf(total)}   (↻ = automatisch eingetragen)")
+        self.update_button()
+
+    def selected_index(self):
+        selection = self.entries.selection()
+        return int(selection[0]) if selection else None
+
+    def update_button(self):
+        index = self.selected_index()
+        set_enabled(self.delete_button, index is not None)
+        set_enabled(self.set_button, index is not None)
+        set_enabled(self.edit_button, index is not None)
+        if index is not None:   # die jetzige Kategorie des Eintrags vorschlagen
+            self.set_combo.set(category_of(self.app.savings[index]))
+        if index is None:
+            self.hint.configure(text="Eintrag anklicken: löschen oder rechts die Kategorie ändern",
+                                text_color=GREY_TEXT)
+        elif self.app.savings[index].source == "bought":
+            self.hint.configure(text="Kauf löschen = der Wunsch ist danach wieder offen", text_color=GREY_TEXT)
+        elif self.app.savings[index].source == "paid":
+            self.hint.configure(text="Teilzahlung löschen = beim Wunsch ist entsprechend weniger bezahlt",
+                                text_color=GREY_TEXT)
+        else:
+            self.hint.configure(text="Entf = löschen  ·  Strg+Z = rückgängig", text_color=GREY_TEXT)
+
+    def on_edit(self):
+        """Doppelklick oder "Bearbeiten …": Fenster zum Ändern des Eintrags."""
+        index = self.selected_index()
+        if index is not None:
+            EntryDialog(self.app, index)
+
+    def select_index(self, index):
+        """Eintrag in der Tabelle auswählen und sichtbar machen (z.B. nach dem Bearbeiten)."""
+        if self.entries.exists(str(index)):
+            self.entries.selection_set(str(index))
+            self.entries.see(str(index))
+
+    def on_set_category(self):
+        index = self.selected_index()
+        if index is None:
+            return
+        try:
+            self.app.set_entry_category(index, self.set_combo.get())
+        except ValueError as error:
+            self.hint.configure(text="⚠ " + str(error), text_color=RED_TEXT)
+            return
+        if self.entries.exists(str(index)):      # Eintrag bleibt ausgewählt
+            self.entries.selection_set(str(index))
+
+    def on_delete(self):
+        index = self.selected_index()
+        if index is None:
+            return
+        try:
+            self.app.delete_entry(index)
+        except ValueError as error:
+            self.hint.configure(text="⚠ " + str(error), text_color=RED_TEXT)

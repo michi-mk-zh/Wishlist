@@ -22,6 +22,7 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Wiederkehrende Einnahmen und Abos:** z.B. jede Woche Taschengeld oder jeden Monat das Handy-Abo – wird beim Start automatisch nachgetragen; dazu „Deine Abos kosten X CHF pro Monat = Y CHF pro Jahr“
 - **Kategorien:** jede Ausgabe bekommt eine Kategorie (Essen, Ausgang, Kleider, Töff … oder eine eigene)
 - **Budget pro Kategorie:** z.B. Ausgang 150 CHF pro Monat, mit Balken, Warnung ab 80 % und „noch X CHF pro Tag“ bis Ende Monat
+- **Geld verliehen/geliehen:** wer dir etwas schuldet und wem du etwas schuldest, mit (Teil-)Rückzahlungen – zählt nicht als Ausgabe
 - **Kein Minus:** Der Kontostand kann nie negativ werden, zurückgelegtes Geld kann man nicht aus Versehen ausgeben
 - **„Jetzt leistbar!“:** beim Start ein Hinweis, was man sich schon leisten kann
 
@@ -42,6 +43,7 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Tastenkürzel:** Strg+N, Strg+F, Strg+K, Strg+R, Strg+B, Strg+L, Entf, ↑/↓, Enter, Esc (Knopf „Tasten“ zeigt alle)
 - **Hell und dunkel:** Knopf oben rechts, die Wahl wird gespeichert
 - **Automatisches Backup:** bei jedem Start, die letzten 10 bleiben, Wiederherstellen mit zwei Klicks
+- **Sicheres Speichern:** Dateien werden zuerst in eine Zwischendatei geschrieben und erst dann ersetzt – nie halb geschrieben. Ist eine Datei doch kaputt, bietet die App beim Start das letzte funktionierende Backup an
 - **Schweizer Zahlenformat** (1'250.00) und passt sich der Windows-Skalierung an (150 % / 200 %)
 
 ## Starten
@@ -72,6 +74,7 @@ Alles liegt im Ordner `.wishlist` im Benutzerverzeichnis (unter Windows z.B. `C:
 | `items.csv` | die Wünsche: Name, Preis, Priorität, gekauft (am), Notiz, für wen, bis wann, Link, zurückgelegt, bezahlt, geschätzt |
 | `savings.csv` | das Kassenbuch: Datum, Betrag (+ Einnahme / − Ausgabe), Quelle, Notiz, Kategorie, automatisch eingetragen |
 | `recurring.csv` | Wiederkehrendes: Betrag (+ Einnahme / − Abo), Quelle, jede Woche / jeden Monat, nächstes Datum, Kategorie |
+| `loans.csv` | verliehenes und geliehenes Geld: Person, Betrag, Datum, schon zurückbezahlt |
 | `settings.json` | Einstellungen (hell oder dunkel) und die Budgets pro Kategorie |
 | `backup/` | die letzten 10 Backups, ein Ordner pro Start |
 
@@ -84,7 +87,7 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-107 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+118 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
 Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten) und für Speichern, Laden, Backups und Export.
 
 ## Wishlist.exe bauen
@@ -101,15 +104,31 @@ Windows Defender warnt beim ersten Start eventuell vor einem „unbekannten Hera
 
 ```text
 Wishlist/
-├── wishlist/          App-Code (Paket)
-│   ├── models.py      Datenklassen Item, Saving und Recurring
-│   ├── storage.py     CSV/JSON laden und speichern, Datenordner, Backups
-│   ├── logic.py       Rechnen, Prüfen, Kaufen, Zurücklegen, Teilzahlungen, Wiederkehrendes, Filter
-│   ├── app.py         Hauptfenster, Kassenbuch und kleine Fenster (CustomTkinter)
-│   ├── itemlist.py    die Wunschliste (eigene Zeilen statt Tabelle)
-│   ├── export.py      Export als CSV und Excel
-│   ├── widgets.py     gezeichnete Symbole und Tooltips
-│   └── theme.py       alle Farben für hell und dunkel
+├── wishlist/              App-Code (Paket)
+│   ├── models.py          Datenklassen Item, Saving, Recurring und Loan
+│   ├── storage.py         CSV/JSON sicher laden und speichern, Datenordner, Backups
+│   ├── export.py          Export als CSV und Excel
+│   ├── logic/             Rechnen und Prüfen – ohne Oberfläche, darum gut testbar
+│   │   ├── checks.py      Eingaben prüfen, Beträge formatieren
+│   │   ├── money.py       Kontostand, zurückgelegt, frei
+│   │   ├── wishes.py      Wünsche: hinzufügen, kaufen, zurücklegen, Teil bezahlen
+│   │   ├── gifts.py       Geschenke und Fälligkeiten
+│   │   ├── loans.py       Geld verliehen / geliehen
+│   │   ├── categories.py  Kategorien und Budget
+│   │   ├── recurring.py   Wiederkehrende Einnahmen und Abos
+│   │   └── ledger.py      Kassenbuch: erfassen, bearbeiten, löschen, filtern
+│   └── gui/               Oberfläche (CustomTkinter)
+│       ├── app.py         Hauptfenster: setzt die Teile zusammen (Kopfzeile, Karten, Rückgängig, Tasten)
+│       ├── wishes.py      Wunschliste und "Geld zurücklegen"
+│       ├── sidebar.py     Tabs "Wunsch" und "Geld"
+│       ├── categories.py  Tab "Kategorien"
+│       ├── loans.py       Tab "Verliehen"
+│       ├── ledger.py      Kassenbuch mit Diagramm, Filtern und Tabelle
+│       ├── dialogs.py     kleine Fenster (Kaufen, Backups, Bearbeiten)
+│       ├── itemlist.py    die Zeilen der Wunschliste
+│       ├── helpers.py     kleine Hilfsfunktionen
+│       ├── widgets.py     gezeichnete Symbole und Tooltips
+│       └── theme.py       alle Farben für hell und dunkel
 ├── Tests/             Tests mit pytest
 ├── data/              Beispieldaten für den ersten Start
 ├── assets/            App-Icon

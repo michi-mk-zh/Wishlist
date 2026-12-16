@@ -39,6 +39,8 @@ from .logic import (
     due_gifts,
     edit_item,
     edit_saving,
+    lend_money,
+    loan_totals,
     filter_savings,
     finish_item,
     free_money,
@@ -57,12 +59,14 @@ from .logic import (
     recurring_text,
     release,
     remove_category,
+    repay_loan,
     reserve,
     reserved_total,
     search_items,
     set_budget,
     set_saving_category,
     sort_items,
+    source_label,
     spending_by_category,
     subscription_costs,
     to_number,
@@ -72,12 +76,14 @@ from .storage import (
     backup_time,
     list_backups,
     load_items,
+    load_loans,
     load_recurring,
     load_savings,
     load_settings,
     make_backup,
     restore_backup,
     save_items,
+    save_loans,
     save_recurring,
     save_savings,
     save_settings,
@@ -186,6 +192,7 @@ class WishlistApp(ctk.CTk):
         self.savings_file = Path(savings_file)
         self.data_dir = self.items_file.parent
         self.recurring_file = self.data_dir / "recurring.csv"
+        self.loans_file = self.data_dir / "loans.csv"
         self.settings_file = self.data_dir / "settings.json"
 
         self.settings = load_settings(self.settings_file)
@@ -196,6 +203,7 @@ class WishlistApp(ctk.CTk):
         self.items = load_items(self.items_file)
         self.savings = load_savings(self.savings_file)
         self.recurring = load_recurring(self.recurring_file)
+        self.loans = load_loans(self.loans_file)          # verliehenes und geliehenes Geld
         self.budgets = self.settings.setdefault("budgets", {})   # z.B. {"Ausgang": 150.0}
         # Die eigenen Kategorien (beim ersten Start die Standard-Liste) – im Tab "Kategorien" änderbar
         self.categories = self.settings.setdefault("categories", list(DEFAULT_CATEGORIES))
@@ -404,7 +412,8 @@ class WishlistApp(ctk.CTk):
 
         self.last_box_caption = None
         if caption:
-            self.last_box_caption = ctk.CTkLabel(box, text=caption, text_color=GREY_TEXT, font=ctk.CTkFont(size=13))
+            self.last_box_caption = ctk.CTkLabel(box, text=caption, text_color=GREY_TEXT, font=ctk.CTkFont(size=13),
+                                                 justify="left")
             self.last_box_caption.pack(anchor="w", padx=20, pady=(0, 8))
 
         self.last_box_title = title_label
@@ -577,9 +586,11 @@ class WishlistApp(ctk.CTk):
         """Zwei Tabs: Wunsch hinzufügen und Geld erfassen."""
         self.tabs = ctk.CTkTabview(parent, width=360, fg_color=PANEL, border_width=1, border_color=PANEL_BORDER)
         self.tabs.pack(fill="y", expand=True)
-        add_tab = self.tabs.add("Wunsch hinzufügen")
-        money_tab = self.tabs.add("Geld erfassen")
+        # Kurze Namen, damit vier Tabs nebeneinander Platz haben
+        add_tab = self.tabs.add("Wunsch")
+        money_tab = self.tabs.add("Geld")
         budget_tab = self.tabs.add("Kategorien")
+        loans_tab = self.tabs.add("Verliehen")
 
         # --- Tab 1: Wunsch hinzufügen (scrollbar, falls das Fenster niedrig ist) ---
         # feste Farbe statt "transparent", sonst haben die Beschriftungen im hellen Modus schwarze Kästen
@@ -672,6 +683,38 @@ class WishlistApp(ctk.CTk):
         self.recurring_box.pack(fill="x", padx=6)
 
         self.build_budget_tab(budget_tab)
+        self.build_loans_tab(loans_tab)
+
+    def build_loans_tab(self, tab):
+        """Tab "Verliehen": wer mir Geld schuldet und wem ich Geld schulde."""
+        loans = ctk.CTkScrollableFrame(tab, fg_color=PANEL)
+        loans.pack(fill="both", expand=True)
+        self.owed_label = ctk.CTkLabel(loans, text="", text_color=GREEN, anchor="w",
+                                       font=ctk.CTkFont(size=16, weight="bold"))
+        self.owed_label.pack(fill="x", padx=10, pady=(10, 0))
+        self.owe_label = ctk.CTkLabel(loans, text="", text_color=ORANGE, anchor="w",
+                                      font=ctk.CTkFont(size=16, weight="bold"))
+        self.owe_label.pack(fill="x", padx=10)
+
+        ctk.CTkLabel(loans, text="Neu eintragen", font=ctk.CTkFont(size=14, weight="bold")
+                     ).pack(anchor="w", padx=10, pady=(14, 4))
+        self.loan_kind = ctk.CTkSegmentedButton(loans, values=["Ich habe verliehen", "Ich habe geliehen"])
+        self.loan_kind.set("Ich habe verliehen")
+        self.loan_kind.pack(fill="x", padx=10)
+        self.loan_person_entry = self.make_field(loans, "Wem? / Von wem?", "z.B. Luca")
+        self.loan_amount_entry = self.make_field(loans, "Betrag (CHF)", "z.B. 20")
+        self.loan_date_entry = self.make_field(loans, "Datum", "TT.MM.JJJJ")
+        self.loan_date_entry.insert(0, date.today().strftime("%d.%m.%Y"))
+        self.loan_note_entry = self.make_field(loans, "Wofür? (optional)", "z.B. Kino")
+        for entry in (self.loan_person_entry, self.loan_amount_entry, self.loan_date_entry, self.loan_note_entry):
+            entry.bind("<Return>", lambda event: self.on_lend())
+        ctk.CTkButton(loans, text="Eintragen", height=40, image=make_icon("plus"), compound="left",
+                      command=self.on_lend).pack(fill="x", padx=10, pady=(12, 0))
+
+        ctk.CTkLabel(loans, text="Offen", font=ctk.CTkFont(size=14, weight="bold")
+                     ).pack(anchor="w", padx=10, pady=(16, 4))
+        self.loans_list = ctk.CTkFrame(loans, fg_color="transparent")
+        self.loans_list.pack(fill="x", padx=6, pady=(0, 10))
 
     def build_budget_tab(self, tab):
         """Tab "Kategorien": eigene Kategorien anlegen/löschen und pro Kategorie ein Monatsbudget."""
@@ -711,7 +754,7 @@ class WishlistApp(ctk.CTk):
         self.budget_list = ctk.CTkFrame(budget, fg_color="transparent")
         self.budget_list.pack(fill="x", padx=6, pady=(4, 10))
 
-    def make_field(self, parent, label, placeholder, padx=10, wrap=320):
+    def make_field(self, parent, label, placeholder, padx=10, wrap=280):
         """Beschriftung + Eingabefeld untereinander. Gibt das Eingabefeld zurück.
 
         Zu jedem Feld gibt es ein verstecktes rotes Fehler-Label (siehe show_field_error).
@@ -767,7 +810,7 @@ class WishlistApp(ctk.CTk):
 
     def snapshot(self):
         """Eine Kopie aller Daten – damit kann man später zurück."""
-        return deepcopy(self.items), deepcopy(self.savings), deepcopy(self.recurring)
+        return deepcopy(self.items), deepcopy(self.savings), deepcopy(self.recurring), deepcopy(self.loans)
 
     def done(self, before, message):
         """Nach jeder erfolgreichen Aktion: merken, speichern, neu anzeigen, Meldung zeigen."""
@@ -782,7 +825,7 @@ class WishlistApp(ctk.CTk):
         if not self.undo_stack:
             self.show_toast("Nichts mehr rückgängig zu machen", ok=False)
             return
-        self.items, self.savings, self.recurring = self.undo_stack.pop()
+        self.items, self.savings, self.recurring, self.loans = self.undo_stack.pop()
         self.save_all()
         self.refresh()
         left = len(self.undo_stack)
@@ -840,7 +883,7 @@ class WishlistApp(ctk.CTk):
 
     def key_new(self):
         self.show_view("Wünsche")
-        self.select_tab("Wunsch hinzufügen")
+        self.select_tab("Wunsch")
         self.name_entry.focus()
 
     def select_tab(self, name):
@@ -894,6 +937,7 @@ class WishlistApp(ctk.CTk):
         self.update_buttons()
         self.update_recurring()
         self.update_budget()
+        self.update_loans()
         self.ledger_view.fill()
 
     def update_summary(self):
@@ -907,9 +951,18 @@ class WishlistApp(ctk.CTk):
 
         reserved = reserved_total(self.items)
         if reserved > 0:
-            self.balance_caption.configure(text=f"davon {show_chf(reserved)} zurückgelegt · {show_chf(money - reserved)} frei")
+            caption = f"davon {show_chf(reserved)} zurückgelegt · {show_chf(money - reserved)} frei"
         else:
-            self.balance_caption.configure(text="nichts zurückgelegt")
+            caption = "nichts zurückgelegt"
+        owed_to_me, i_owe = loan_totals(self.loans)
+        loans = []
+        if owed_to_me:
+            loans.append(f"↑ {show_chf(owed_to_me)} verliehen")
+        if i_owe:
+            loans.append(f"↓ {show_chf(i_owe)} Schulden")
+        if loans:   # zweite Zeile, damit nichts abgeschnitten wird
+            caption += "\n" + " · ".join(loans)
+        self.balance_caption.configure(text=caption)
 
         # Unter "Offene Wünsche": Geschenke und geschätzte Preise
         open_items = [item for item in self.items if not item.bought]
@@ -1260,12 +1313,14 @@ class WishlistApp(ctk.CTk):
         save_items(self.items_file, self.items)
         save_savings(self.savings_file, self.savings)
         save_recurring(self.recurring_file, self.recurring)
+        save_loans(self.loans_file, self.loans)
 
     def reload_data(self):
         """Alle Daten neu von der Festplatte laden (nach dem Wiederherstellen eines Backups)."""
         self.items = load_items(self.items_file)
         self.savings = load_savings(self.savings_file)
         self.recurring = load_recurring(self.recurring_file)
+        self.loans = load_loans(self.loans_file)
         self.undo_stack = []
         self.table.selection_remove()
         self.refresh()
@@ -1531,6 +1586,83 @@ class WishlistApp(ctk.CTk):
         self.remember_category(category.strip())
         self.done(before, f"Kategorie geändert: {category.strip()}")
 
+    def update_loans(self):
+        """Tab "Verliehen" neu anzeigen."""
+        for child in self.loans_list.winfo_children():
+            child.destroy()
+        owed_to_me, i_owe = loan_totals(self.loans)
+        self.owed_label.configure(text=f"↑ Dir schuldet man: {show_chf(owed_to_me)} CHF")
+        self.owe_label.configure(text=f"↓ Du schuldest: {show_chf(i_owe)} CHF")
+
+        open_loans = [loan for loan in self.loans if loan.open_amount() > 0]
+        if not open_loans:
+            ctk.CTkLabel(self.loans_list, text="Nichts offen – alles zurückbezahlt." if self.loans else
+                         "Noch nichts eingetragen. Oben kannst du verliehenes oder geliehenes Geld eintragen.",
+                         text_color=GREY_TEXT, wraplength=300, justify="left").pack(anchor="w", padx=4)
+        for loan in sorted(open_loans, key=lambda loan: loan.date):
+            lent = loan.kind == "lent"
+            box = ctk.CTkFrame(self.loans_list, fg_color=ROW_ODD)
+            box.pack(fill="x", pady=3)
+            top = ctk.CTkFrame(box, fg_color="transparent")
+            top.pack(fill="x", padx=10, pady=(6, 0))
+            ctk.CTkLabel(top, text=loan.person, font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
+            # Pfeil + Wort + Farbe: nicht nur die Farbe zeigt, wer wem schuldet
+            text = (f"↑ schuldet dir {show_chf(loan.open_amount())}" if lent
+                    else f"↓ du schuldest {show_chf(loan.open_amount())}")
+            ctk.CTkLabel(top, text=text, text_color=GREEN if lent else ORANGE,
+                         font=ctk.CTkFont(size=13, weight="bold")).pack(side="right")
+            details = loan.date.strftime("%d.%m.%Y") + (f" · {loan.note}" if loan.note else "")
+            if loan.repaid:
+                details += f" · {show_chf(loan.repaid)} von {show_chf(loan.amount)} zurück"
+            ctk.CTkLabel(box, text=details, text_color=GREY_TEXT, anchor="w",
+                         font=ctk.CTkFont(size=13)).pack(fill="x", padx=10)
+            row = ctk.CTkFrame(box, fg_color="transparent")
+            row.pack(fill="x", padx=10, pady=(4, 8))
+            amount_entry = ctk.CTkEntry(row, placeholder_text="CHF (leer = alles)", width=130, height=32)
+            amount_entry.pack(side="left")
+            button_text = "Zurückbekommen" if lent else "Zurückbezahlt"
+            ctk.CTkButton(row, text=button_text, height=32,
+                          command=lambda l=loan, e=amount_entry: self.on_repay(l, e)).pack(side="left", padx=(6, 0))
+            amount_entry.bind("<Return>", lambda event, l=loan, e=amount_entry: self.on_repay(l, e))
+
+    def on_lend(self):
+        """Verliehenes oder geliehenes Geld eintragen."""
+        fields = {"Person": self.loan_person_entry, "Betrag": self.loan_amount_entry, "Datum": self.loan_date_entry}
+        for entry in fields.values():
+            self.clear_field_error(entry)
+        kind = "lent" if self.loan_kind.get() == "Ich habe verliehen" else "borrowed"
+        before = self.snapshot()
+        try:
+            loan = lend_money(self.loans, self.savings, self.loan_person_entry.get(), self.loan_amount_entry.get(),
+                              kind, self.loan_date_entry.get(), self.loan_note_entry.get(),
+                              reserved=reserved_total(self.items))
+        except ValueError as error:
+            self.show_error_at(str(error), fields)
+            return
+        for entry in (self.loan_person_entry, self.loan_amount_entry, self.loan_note_entry):
+            clear_entry(entry)
+        clear_entry(self.loan_date_entry)
+        self.loan_date_entry.insert(0, date.today().strftime("%d.%m.%Y"))
+        self.focus()
+        if kind == "lent":
+            self.done(before, f"{show_chf(loan.amount)} CHF an {loan.person} verliehen")
+        else:
+            self.done(before, f"{show_chf(loan.amount)} CHF von {loan.person} geliehen")
+
+    def on_repay(self, loan, entry):
+        """Rückzahlung (ganz oder teilweise)."""
+        before = self.snapshot()
+        try:
+            amount = repay_loan(self.loans, self.savings, loan.id, entry.get(), reserved=reserved_total(self.items))
+        except ValueError as error:
+            self.show_toast(str(error), ok=False)
+            return
+        loan = next(l for l in self.loans if l.id == loan.id)
+        rest = loan.open_amount()
+        what = (f"{show_chf(amount)} CHF von {loan.person} zurückbekommen" if loan.kind == "lent"
+                else f"{show_chf(amount)} CHF an {loan.person} zurückbezahlt")
+        self.done(before, what + (f" · noch {show_chf(rest)} offen" if rest else " · erledigt ✓"))
+
     def edit_entry(self, index, day, amount, source, note, category):
         """Kassenbuch-Eintrag ändern (vom Bearbeiten-Fenster). Gibt die neue Stelle zurück."""
         before = self.snapshot()
@@ -1565,9 +1697,9 @@ class WishlistApp(ctk.CTk):
         """Löscht einen Kassenbuch-Eintrag. Wirft ValueError, wenn das nicht geht."""
         before = self.snapshot()
         saving = self.savings[index]
-        changed = delete_saving(self.items, self.savings, index)
+        changed = delete_saving(self.items, self.savings, index, self.loans)
         sign = "+" if saving.amount > 0 else ""
-        what = {"bought": "Kauf", "paid": "Teilzahlung"}.get(saving.source, saving.source)
+        what = source_label(saving)
         message = f"Eintrag {sign}{show_chf(saving.amount)} CHF ({what}) gelöscht"
         if changed:
             message += f" · {changed}"
@@ -1847,12 +1979,7 @@ class LedgerView(ctk.CTkFrame):
             tags = (("income" if saving.amount > 0 else "expense") + str(number % 2),)
             kind = "↑ Einnahme" if saving.amount > 0 else "↓ Ausgabe"
             sign = "+" if saving.amount > 0 else ""
-            if saving.source == "paid":
-                source = "Teilzahlung"
-            elif saving.source == "bought":
-                source = "gekauft"
-            else:
-                source = saving.source + ("  ↻" if saving.auto else "")
+            source = source_label(saving) + ("  ↻" if saving.auto else "")
             self.entries.insert("", "end", iid=str(index), tags=tags, values=(
                 saving.date.strftime("%d.%m.%Y"), kind, category_of(saving) if saving.amount < 0 else "",
                 source, saving.note,
@@ -2073,7 +2200,7 @@ class EntryDialog(Dialog):
         self.index = index
         saving = app.savings[index]
         # Käufe und Teilzahlungen gehören zu einem Wunsch: Betrag und Quelle bleiben fest
-        self.linked = saving.source in ("bought", "paid")
+        self.linked = saving.source in ("bought", "paid", "lent", "repaid", "borrowed", "payback")
 
         self.date_entry = app.make_field(self, "Datum", "TT.MM.JJJJ")
         self.date_entry.insert(0, saving.date.strftime("%d.%m.%Y"))
@@ -2084,7 +2211,7 @@ class EntryDialog(Dialog):
         self.amount_entry = app.make_field(self, "Betrag (CHF)", "")
         self.amount_entry.insert(0, f"{abs(saving.amount):.2f}")
         self.source_entry = app.make_field(self, "Quelle", "")
-        self.source_entry.insert(0, {"bought": "Kauf", "paid": "Teilzahlung"}.get(saving.source, saving.source))
+        self.source_entry.insert(0, source_label(saving))
         self.note_entry = app.make_field(self, "Notiz (optional)", "")
         self.note_entry.insert(0, saving.note)
         ctk.CTkLabel(self, text="Kategorie", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
@@ -2095,8 +2222,8 @@ class EntryDialog(Dialog):
         if self.linked:
             for widget in (self.type_switch, self.amount_entry, self.source_entry):
                 widget.configure(state="disabled")
-            ctk.CTkLabel(self, text="Das ist ein Kauf/eine Teilzahlung eines Wunsches: Betrag und Quelle "
-                                    "bleiben so. Ändern kannst du Datum, Notiz und Kategorie.",
+            ctk.CTkLabel(self, text="Dieser Eintrag gehört zu einem Wunsch oder zu verliehenem Geld: Betrag "
+                                    "und Quelle bleiben so. Ändern kannst du Datum, Notiz und Kategorie.",
                          text_color=GREY_TEXT, wraplength=370, justify="left", anchor="w",
                          font=ctk.CTkFont(size=13)).pack(fill="x", padx=10, pady=(10, 0))
 

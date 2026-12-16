@@ -1,14 +1,14 @@
 """Kassenbuch und Wünsche als CSV- oder Excel-Datei speichern."""
 import csv
 
-from .logic import category_of
+from .logic import category_of, source_label
 
 HEADER = ["Datum", "Art", "Kategorie", "Quelle", "Notiz", "Betrag (CHF)"]
 
 
 def source_text(saving):
-    """Lesbare Quelle: "bought" -> "Kauf", "paid" -> "Teilzahlung"."""
-    return {"bought": "Kauf", "paid": "Teilzahlung"}.get(saving.source, saving.source)
+    """Lesbare Quelle: "bought" -> "Kauf", "paid" -> "Teilzahlung", "lent" -> "Verliehen" …"""
+    return source_label(saving)
 
 
 def saving_row(saving):

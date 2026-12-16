@@ -1,11 +1,16 @@
 import csv
 import json
+import os
 import shutil
 from datetime import datetime
 
-from .models import Item, Recurring, Saving
+from .models import Item, Loan, Recurring, Saving
 
-DATA_FILES = ("items.csv", "savings.csv", "recurring.csv", "settings.json")
+DATA_FILES = ("items.csv", "savings.csv", "recurring.csv", "loans.csv", "settings.json")
+
+
+class DataError(Exception):
+    """Eine Datendatei ist kaputt (z.B. von Hand falsch geändert)."""
 BACKUP_FORMAT = "%Y-%m-%d_%H-%M-%S"   # Name eines Backup-Ordners, z.B. 2026-12-16_09-41-05
 
 
@@ -20,27 +25,67 @@ def load_rows(path):
         return []
 
 
+def write_safely(path, write):
+    """Schreibt eine Datei so, dass sie nie halb geschrieben sein kann.
+
+    Zuerst kommt alles in eine Zwischendatei (z.B. items.csv.tmp). Erst wenn die fertig ist,
+    ersetzt os.replace die echte Datei in einem einzigen Schritt. Fällt mittendrin der Strom aus,
+    ist die alte Datei also noch ganz da.
+    write: Funktion, die in die geöffnete Datei schreibt.
+    """
+    temp = f"{path}.tmp"
+    with open(temp, "w", encoding="utf-8", newline="") as f:
+        write(f)
+        f.flush()
+        os.fsync(f.fileno())   # wirklich auf die Festplatte schreiben, nicht nur in den Zwischenspeicher
+    os.replace(temp, path)
+
+
 def save_rows(path, fieldnames, rows):
-    """Schreibt Dictionaries in eine CSV-Datei (überschreibt sie komplett)."""
-    with open(path, "w", encoding="utf-8", newline="") as f:
+    """Schreibt Dictionaries sicher in eine CSV-Datei (überschreibt sie komplett)."""
+    def write(f):
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
+    write_safely(path, write)
+
+
+def load_objects(path, cls):
+    """Liest eine CSV-Datei als Liste von cls-Objekten (Item, Saving, …).
+
+    Wirft DataError mit der Zeilennummer, wenn eine Zeile kaputt ist – statt einfach abzustürzen.
+    """
+    result = []
+    for number, row in enumerate(load_rows(path), start=2):   # Zeile 1 ist die Überschrift
+        try:
+            result.append(cls.from_row(row))
+        except (KeyError, ValueError, TypeError) as error:
+            raise DataError(f"{path.name}, Zeile {number}: {error}") from error
+    return result
 
 
 def load_items(path):
     """Liest items.csv und gibt eine Liste von Item-Objekten zurück."""
-    return [Item.from_row(row) for row in load_rows(path)]
+    return load_objects(path, Item)
 
 
 def load_savings(path):
     """Liest savings.csv und gibt eine Liste von Saving-Objekten zurück."""
-    return [Saving.from_row(row) for row in load_rows(path)]
+    return load_objects(path, Saving)
+
+
+def load_loans(path):
+    """Liest loans.csv (verliehenes und geliehenes Geld)."""
+    return load_objects(path, Loan)
+
+
+def save_loans(path, loans):
+    save_rows(path, Loan.FIELDS, [loan.to_row() for loan in loans])
 
 
 def load_recurring(path):
     """Liest recurring.csv (wiederkehrende Einnahmen)."""
-    return [Recurring.from_row(row) for row in load_rows(path)]
+    return load_objects(path, Recurring)
 
 
 def save_items(path, items):
@@ -67,8 +112,7 @@ def load_settings(path):
 
 
 def save_settings(path, settings):
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=2)
+    write_safely(path, lambda f: json.dump(settings, f, indent=2))
 
 
 # ---------- Datenordner und Backups ----------
@@ -140,3 +184,23 @@ def restore_backup(folder, data_dir):
     make_backup(data_dir, keep=10**6)   # hier nichts löschen (das macht der nächste normale Start)
     for name, data in contents.items():
         (data_dir / name).write_bytes(data)
+
+
+def check_data(data_dir):
+    """Prüft, ob sich alle Datendateien lesen lassen. Gibt None zurück – oder die Fehlermeldung."""
+    try:
+        load_items(data_dir / "items.csv")
+        load_savings(data_dir / "savings.csv")
+        load_recurring(data_dir / "recurring.csv")
+        load_loans(data_dir / "loans.csv")
+    except (DataError, UnicodeDecodeError, csv.Error) as error:
+        return str(error)
+    return None
+
+
+def newest_good_backup(data_dir):
+    """Das neueste Backup, dessen Dateien sich alle lesen lassen (oder None)."""
+    for folder in list_backups(data_dir):
+        if check_data(folder) is None:
+            return folder
+    return None

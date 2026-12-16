@@ -1,0 +1,30 @@
+"""Die ganze Logik der App – ohne Oberfläche, darum gut testbar.
+
+Aufgeteilt nach Thema. Hier wird alles wieder eingesammelt, damit man weiterhin
+einfach `from wishlist.logic import add_item` schreiben kann.
+"""
+
+from .checks import to_number, check_text, parse_due, check_link, check_priority, parse_day, chf
+from .money import (
+    balance, open_total, missing, reserved_total, free_money, available_for, check_free_money,
+    insert_saving,
+)
+from .wishes import (
+    add_item, delete_item, mark_bought, unmark_bought, edit_item, search_items, sort_items, item_status,
+    now_affordable, reserve, release, reserve_money, pay_part, pay_from_reserve, finish_item, bought_text,
+)
+from .gifts import is_gift, display_name, gift_text, due_gifts, days_text, price_text
+from .loans import (
+    LOAN_SOURCES, LOAN_CATEGORY, source_label, lend_money, repay_loan, loan_of, delete_loan, loan_totals,
+)
+from .categories import (
+    DEFAULT_CATEGORIES, WISH_CATEGORY, category_of, add_category, remove_category, set_saving_category,
+    all_categories, spending_by_category, set_budget, days_left_in_month, budget_status, daily_allowance,
+)
+from .recurring import (
+    EVERY, next_date, add_recurring, delete_recurring, apply_recurring, recurring_text, subscription_costs,
+)
+from .ledger import (
+    add_saving, edit_saving, delete_saving, wish_of, MONTHS, month_name, monthly_totals, month_options,
+    filter_savings, balance_by_month,
+)
