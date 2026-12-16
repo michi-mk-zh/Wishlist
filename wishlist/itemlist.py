@@ -176,7 +176,11 @@ class ItemList(ctk.CTkFrame):
         und ein Doppelklick löst die Funktion nicht doppelt aus.
         """
         tk.Misc.bind(widget, sequence, function, "+")
-        for child in widget.winfo_children():
+        tk.Misc.configure(widget, cursor="hand2")   # Hand-Zeiger: zeigt, dass man klicken kann
+        # tk.Misc.winfo_children statt widget.winfo_children(): CTkFrame lässt bei winfo_children()
+        # seine eigene Zeichenfläche (Canvas) weg – genau die ist aber der Hintergrund der Zeile.
+        # Ohne sie würde ein Klick auf eine leere Stelle der Zeile nichts machen.
+        for child in tk.Misc.winfo_children(widget):
             self.bind_all_children(child, sequence, function)
 
     def double(self, iid):
