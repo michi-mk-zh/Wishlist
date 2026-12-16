@@ -16,8 +16,18 @@ def _new_canvas():
 def make_icon(name, color="#ffffff", size=16):
     """Zeichnet ein einfaches Symbol und gibt es als CTkImage zurück.
 
-    name: "check", "plus", "trash" oder "undo"
+    name: "check", "plus", "trash", "undo", "lock", "gift", "bell", "sun", "moon", "link" oder "shield"
+    color: eine Farbe – oder ein Paar (hell, dunkel), dann wechselt das Symbol mit dem Modus.
     """
+    if isinstance(color, (tuple, list)):
+        light, dark = color
+    else:
+        light = dark = color
+    return ctk.CTkImage(light_image=_draw(name, light), dark_image=_draw(name, dark), size=(size, size))
+
+
+def _draw(name, color):
+    """Zeichnet ein Symbol in einer Farbe und gibt das Bild (PIL) zurück."""
     image, draw = _new_canvas()
     width = 7
 
@@ -33,10 +43,41 @@ def make_icon(name, color="#ffffff", size=16):
     elif name == "undo":
         draw.arc([(14, 14), (54, 54)], start=200, end=90, fill=color, width=width)
         draw.polygon([(6, 22), (22, 12), (24, 30)], fill=color)                   # Pfeilspitze
+    elif name == "lock":
+        draw.arc([(20, 6), (44, 38)], start=180, end=360, fill=color, width=5)    # Bügel
+        draw.line([(20, 22), (20, 30)], fill=color, width=5)
+        draw.line([(44, 22), (44, 30)], fill=color, width=5)
+        draw.rounded_rectangle([(12, 28), (52, 58)], radius=6, fill=color)       # Schloss
+    elif name == "gift":
+        draw.rectangle([(10, 28), (54, 56)], outline=color, width=5)              # Schachtel
+        draw.rectangle([(6, 20), (58, 30)], fill=color)                           # Deckel
+        draw.line([(32, 20), (32, 56)], fill=color, width=5)                      # Band
+        draw.ellipse([(16, 6), (32, 20)], outline=color, width=4)                 # Schleife links
+        draw.ellipse([(32, 6), (48, 20)], outline=color, width=4)                 # Schleife rechts
+    elif name == "bell":
+        draw.pieslice([(12, 8), (52, 56)], start=180, end=360, fill=color)        # Glocke oben
+        draw.rectangle([(12, 31), (52, 46)], fill=color)
+        draw.line([(6, 48), (58, 48)], fill=color, width=6)                       # Rand
+        draw.ellipse([(26, 50), (38, 60)], fill=color)                            # Klöppel
+    elif name == "sun":
+        draw.ellipse([(20, 20), (44, 44)], outline=color, width=5)
+        for x1, y1, x2, y2 in ((32, 4, 32, 12), (32, 52, 32, 60), (4, 32, 12, 32), (52, 32, 60, 32),
+                               (12, 12, 17, 17), (47, 47, 52, 52), (12, 52, 17, 47), (47, 17, 52, 12)):
+            draw.line([(x1, y1), (x2, y2)], fill=color, width=5)
+    elif name == "moon":
+        draw.ellipse([(8, 8), (56, 56)], fill=color)
+        draw.ellipse([(22, 0), (66, 44)], fill=(0, 0, 0, 0))   # ausschneiden -> Sichel
+    elif name == "link":
+        draw.line([(30, 10), (54, 10), (54, 34)], fill=color, width=6)            # Pfeil nach oben rechts
+        draw.line([(54, 10), (28, 36)], fill=color, width=6)
+        draw.line([(42, 40), (42, 54), (10, 54), (10, 22), (24, 22)], fill=color, width=6)  # Kasten
+    elif name == "shield":
+        draw.polygon([(32, 4), (56, 14), (52, 40), (32, 60), (12, 40), (8, 14)], outline=color, width=5)
+        draw.line([(20, 32), (29, 41), (45, 23)], fill=color, width=6)
     else:
         raise ValueError(f"Unbekanntes Symbol: {name}")
 
-    return ctk.CTkImage(light_image=image, dark_image=image, size=(size, size))
+    return image
 
 
 class Tooltip:

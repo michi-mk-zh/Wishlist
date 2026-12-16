@@ -1,20 +1,42 @@
 # Wishlist
 
-Eine kleine Desktop-App für Windows, mit der ich meine Wünsche sammle und sehe, wie viel Geld mir noch fehlt.
+Eine Desktop-App für Windows, mit der ich meine Wünsche sammle, Geld dafür zurücklege und sehe, wie viel mir noch fehlt.
 Ich habe sie als Lernprojekt in Python gebaut.
 
 ![Screenshot der Wishlist-App](docs/screenshot.png)
 
 ## Funktionen
 
-- **Wünsche verwalten:** hinzufügen, bearbeiten (Doppelklick), löschen, mit Priorität 1–5 und Notiz
-- **Übersicht:** Kontostand, Summe der offenen Wünsche und wie viel noch fehlt, dazu ein Fortschrittsbalken
-- **Kassenbuch:** Einnahmen und Ausgaben erfassen, alle Einträge auf einen Blick
-- **Kaufen:** Ein Wunsch wird als gekauft markiert und der Preis automatisch als Ausgabe eingetragen
-- **Rückgängig:** Ein versehentlicher Kauf lässt sich mit einem Klick zurücknehmen
-- **Kein Minus:** Der Kontostand kann nie negativ werden
-- **Filtern, Sortieren, Suchen:** Offen / Gekauft / Alle, Klick auf die Spaltenüberschrift, Suchfeld für Name und Notiz
-- **Prüfung der Eingaben:** verständliche Fehlermeldungen statt Absturz (z.B. bei leerem Namen oder „abc“ als Preis)
+### Wünsche
+- **Verwalten:** hinzufügen, bearbeiten (Doppelklick), löschen – mit Priorität 1–5, Notiz und Link zum Produkt
+- **Status pro Wunsch:** „✓ leistbar“ oder „fehlt X“, die Notiz steht grau unter dem Namen
+- **Geschätzter Preis:** „ca. 3'000.00“ – beim Kaufen fragt die App nach dem echten Preis
+- **Gekauft am:** gekaufte Wünsche zeigen das Kaufdatum
+- **Geschenke:** „Für wen?“ und „Bis wann?“, eigener Filter und ein Kasten „Bald fällige Geschenke“ (rot ab 3 Tagen)
+- **Filtern, Sortieren, Suchen:** Offen / Geschenke / Gekauft / Alle, Klick auf die Spaltenüberschrift, Suchfeld
+
+### Geld
+- **Übersicht:** Kontostand, offene Wünsche, was noch fehlt, Fortschrittsbalken
+- **Geld zurücklegen:** Geld für einen bestimmten Wunsch sperren (+5 / +10 / +20 oder Betrag), grüner Balken pro Wunsch
+- **Teil bezahlen:** in Teilen bezahlen, z.B. eine Anzahlung oder jede Fahrlektion einzeln – zuerst aus dem Zurückgelegten, sonst aus dem freien Geld; am Schluss „Fertig – Rest frei“
+- **Wiederkehrende Einnahmen:** z.B. jede Woche Taschengeld – wird beim Start automatisch nachgetragen
+- **Kein Minus:** Der Kontostand kann nie negativ werden, zurückgelegtes Geld kann man nicht aus Versehen ausgeben
+- **„Jetzt leistbar!“:** beim Start ein Hinweis, was man sich schon leisten kann
+
+### Kassenbuch
+- **Diagramm:** Einnahmen und Ausgaben der letzten 6 Monate als Balken oder der Kontostand als Linie
+- **Filter und Suche:** Einnahmen / Ausgaben, nach Monat, Suchfeld (z.B. „Papa“), mit Summe der angezeigten Einträge
+- **Eintrag löschen** (Käufe nimmt man mit „Kauf rückgängig machen“ zurück)
+
+![Kassenbuch mit Diagramm](docs/screenshot-kassenbuch.png)
+
+### Bedienung
+- **Rückgängig:** Nach jeder Aktion erscheint unten eine Meldung mit „Rückgängig“ (oder Strg+Z)
+- **Fehler direkt am Feld:** roter Rand und Text statt Popup
+- **Tastenkürzel:** Strg+N, Strg+F, Strg+K, Strg+R, Strg+B, Strg+L, Entf, ↑/↓, Enter, Esc (Knopf „Tasten“ zeigt alle)
+- **Hell und dunkel:** Knopf oben rechts, die Wahl wird gespeichert
+- **Automatisches Backup:** bei jedem Start, die letzten 10 bleiben, Wiederherstellen mit zwei Klicks
+- **Schweizer Zahlenformat** (1'250.00) und passt sich der Windows-Skalierung an (150 % / 200 %)
 
 ## Starten
 
@@ -37,16 +59,18 @@ python main.py
 
 ## Wo die Daten liegen
 
-Die Daten werden in zwei CSV-Dateien gespeichert, im Ordner `.wishlist` im Benutzerverzeichnis
-(unter Windows z.B. `C:\Users\<name>\.wishlist`):
+Alles liegt im Ordner `.wishlist` im Benutzerverzeichnis (unter Windows z.B. `C:\Users\<name>\.wishlist`):
 
 | Datei | Inhalt |
 | --- | --- |
-| `items.csv` | die Wünsche: id, Name, Preis, Priorität, gekauft, Notiz |
-| `savings.csv` | das Kassenbuch: Datum, Betrag (+ Einnahme / − Ausgabe), Quelle, Notiz |
+| `items.csv` | die Wünsche: Name, Preis, Priorität, gekauft (am), Notiz, für wen, bis wann, Link, zurückgelegt, bezahlt, geschätzt |
+| `savings.csv` | das Kassenbuch: Datum, Betrag (+ Einnahme / − Ausgabe), Quelle, Notiz, automatisch eingetragen |
+| `recurring.csv` | wiederkehrende Einnahmen: Betrag, Quelle, jede Woche / jeden Monat, nächstes Datum |
+| `settings.json` | Einstellungen (hell oder dunkel) |
+| `backup/` | die letzten 10 Backups, ein Ordner pro Start |
 
 Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` dorthin kopiert.
-Danach arbeitet die App nur noch mit dem Ordner `.wishlist`.
+Ältere CSV-Dateien ohne die neuen Spalten funktionieren weiterhin.
 
 ## Tests
 
@@ -54,13 +78,14 @@ Danach arbeitet die App nur noch mit dem Ordner `.wishlist`.
 pytest
 ```
 
-Es gibt 29 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Prüfen der Eingaben) und für das Speichern und Laden.
+81 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+wiederkehrende Einnahmen, Kassenbuch-Filter) und für das Speichern, Laden und die Backups.
 
 ## Wishlist.exe bauen
 
 ```bash
 pip install -r requirements.txt
-pyinstaller --noconfirm --onefile --windowed --name Wishlist --icon assets/wishlist.ico --add-data "assets/wishlist.ico:assets" main.py
+pyinstaller --noconfirm Wishlist.spec
 ```
 
 Danach liegt die App in `dist\Wishlist.exe`.
@@ -71,34 +96,36 @@ Windows Defender warnt beim ersten Start eventuell vor einem „unbekannten Hera
 ```text
 Wishlist/
 ├── wishlist/          App-Code (Paket)
-│   ├── models.py      Datenklassen Item und Saving
-│   ├── storage.py     CSV laden und speichern, Datenordner anlegen
-│   ├── logic.py       Rechnen, Prüfen, Kaufen, Rückgängig, Suchen
-│   └── app.py         Oberfläche mit CustomTkinter
+│   ├── models.py      Datenklassen Item, Saving und Recurring
+│   ├── storage.py     CSV/JSON laden und speichern, Datenordner, Backups
+│   ├── logic.py       Rechnen, Prüfen, Kaufen, Zurücklegen, Teilzahlungen, Wiederkehrendes, Filter
+│   ├── app.py         Hauptfenster, Kassenbuch und kleine Fenster (CustomTkinter)
+│   ├── itemlist.py    die Wunschliste (eigene Zeilen statt Tabelle)
+│   ├── widgets.py     gezeichnete Symbole und Tooltips
+│   └── theme.py       alle Farben für hell und dunkel
 ├── Tests/             Tests mit pytest
 ├── data/              Beispieldaten für den ersten Start
 ├── assets/            App-Icon
-├── docs/              Screenshot für dieses README
-├── main.py            Startpunkt
+├── docs/              Screenshots für dieses README
+├── main.py            Startpunkt (Datenordner vorbereiten, Backup, App starten)
 └── requirements.txt   benötigte Pakete
 ```
 
-Der Code ist in Schichten aufgeteilt: Die Oberfläche (`app.py`) ruft nur die Logik auf,
+Der Code ist in Schichten aufgeteilt: Die Oberfläche ruft nur die Logik auf,
 die Logik arbeitet nur mit Listen, und nur `storage.py` kennt die Dateien.
 So lässt sich die Logik ohne Fenster testen.
 
 ## Technik
 
 - Python 3
-- [CustomTkinter](https://customtkinter.tomschimansky.com/) für die Oberfläche, `ttk.Treeview` für die Tabellen
-- `csv`, `dataclasses`, `pathlib`, `datetime` aus der Standardbibliothek
+- [CustomTkinter](https://customtkinter.tomschimansky.com/) für die Oberfläche, `ttk.Treeview` für das Kassenbuch, `tk.Canvas` für das Diagramm
+- [Pillow](https://python-pillow.org/) für die gezeichneten Symbole
+- `csv`, `json`, `dataclasses`, `pathlib`, `datetime`, `shutil`, `webbrowser` aus der Standardbibliothek
 - [pytest](https://docs.pytest.org/) für die Tests
 - [PyInstaller](https://pyinstaller.org/) für die `.exe`
 
-## Geplant
+## Ideen für später
 
-- Geld für einen bestimmten Wunsch zurücklegen
-- „Jetzt leistbar!“-Meldung beim Start
-- Geschenke-Modus (für wen, bis wann)
-- Tastenkürzel
-- Verbesserte Oberfläche: Rückmeldung nach jeder Aktion, Status-Spalte „leistbar / fehlt X“, Fehler direkt am Feld, Schweizer Zahlenformat, Kassenbuch als eigene Ansicht
+- „Bis wann kann ich mir das leisten?“ – Datum aus dem durchschnittlichen Sparen pro Monat
+- Kategorien (z.B. Töff, Kleider, Ausbildung)
+- Export als CSV/PDF

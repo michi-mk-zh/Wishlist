@@ -58,3 +58,26 @@ def test_prepare_data_dir_never_overwrites_existing_files(tmp_path):
     prepare_data_dir(data_dir, starter)
 
     assert (data_dir / "items.csv").read_text(encoding="utf-8") == "meine Daten"
+
+
+def test_load_items_old_file_without_new_columns(tmp_path):
+    # So sahen die CSV-Dateien vor den Geschenken/Zurücklegen/"ca." aus
+    path = tmp_path / "items.csv"
+    path.write_text("id,item,price,priority,bought,note\n1,Bike,250.00,1,no,rot\n", encoding="utf-8")
+
+    item = load_items(path)[0]
+
+    assert item.for_whom == ""
+    assert item.reserved == 0
+    assert item.estimated is False
+    assert item.due is None
+
+
+def test_save_and_load_new_fields(tmp_path):
+    path = tmp_path / "items.csv"
+    items = [Item(id=1, name="Schal", price=30.0, priority=2, bought=False,
+                  for_whom="Mama", reserved=10.0, estimated=True, due=date(2027, 3, 3))]
+
+    save_items(path, items)
+
+    assert load_items(path) == items

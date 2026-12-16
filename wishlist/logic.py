@@ -1,6 +1,7 @@
-from datetime import date
+import calendar
+from datetime import date, datetime, timedelta
 
-from .models import Item, Saving
+from .models import Item, Recurring, Saving
 
 
 # ---------- Eingaben prüfen ----------
@@ -24,6 +25,27 @@ def check_text(value, field):
     return text
 
 
+def parse_due(value):
+    """Liest ein Datum wie "3.3.2027", "03.03.2027" oder "2027-03-03". Leer = None (kein Datum)."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    for pattern in ("%d.%m.%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, pattern).date()
+        except ValueError:
+            pass
+    raise ValueError(f"Datum: Bitte so schreiben: 03.03.2027 (nicht '{text}').")
+
+
+def check_link(value):
+    """Prüft einen Link zum Produkt. Leer ist erlaubt, sonst muss er mit http:// oder https:// beginnen."""
+    link = str(value or "").strip()
+    if link and not link.lower().startswith(("http://", "https://")):
+        raise ValueError("Link muss mit https:// oder http:// beginnen.")
+    return link
+
+
 def check_priority(value):
     """Prüft, dass die Priorität eine ganze Zahl von 1 bis 5 ist."""
     number = to_number(value, "Priorität")
@@ -41,7 +63,7 @@ def balance(savings):
 
 def open_total(items):
     """Summe der Preise aller Wünsche, die noch nicht gekauft sind."""
-    return sum(item.price for item in items if not item.bought)
+    return sum(item.remaining() for item in items if not item.bought)
 
 
 def missing(items, savings):
@@ -49,10 +71,29 @@ def missing(items, savings):
     return open_total(items) - balance(savings)
 
 
+def reserved_total(items):
+    """Wie viel Geld insgesamt für offene Wünsche zurückgelegt ist."""
+    return sum(item.reserved for item in items if not item.bought)
+
+
+def free_money(items, savings):
+    """Kontostand minus zurückgelegtes Geld = was man noch frei ausgeben kann."""
+    return balance(savings) - reserved_total(items)
+
+
+def available_for(item, items, savings):
+    """So viel Geld steht für diesen Wunsch bereit: das freie Geld + was für ihn zurückgelegt ist."""
+    return round(free_money(items, savings) + item.reserved, 2)
+
+
 # ---------- Wünsche und Kassenbuch ändern ----------
 
-def add_item(items, name, price, priority, note=""):
+def add_item(items, name, price, priority, note="", for_whom="", estimated=False, due="", link=""):
     """Fügt einen neuen, noch nicht gekauften Wunsch hinzu und gibt seine ID zurück.
+
+    for_whom: leer = für mich, sonst ist es ein Geschenk für diese Person.
+    estimated: True, wenn der Preis nur geschätzt ist.
+    due: bis wann (Text wie "03.03.2027" oder leer).
 
     Wirft einen ValueError, wenn eine Eingabe ungültig ist.
     """
@@ -61,10 +102,13 @@ def add_item(items, name, price, priority, note=""):
     if price <= 0:
         raise ValueError("Preis muss grösser als 0 sein.")
     priority = check_priority(priority)
+    due = parse_due(due)
+    link = check_link(link)
 
     new_id = max((item.id for item in items), default=0) + 1
     items.append(Item(id=new_id, name=name, price=price, priority=priority,
-                      bought=False, note=str(note).strip()))
+                      bought=False, note=str(note).strip(),
+                      for_whom=str(for_whom).strip(), estimated=bool(estimated), due=due, link=link))
     return new_id
 
 
@@ -77,18 +121,35 @@ def delete_item(items, item_id):
     return False
 
 
-def mark_bought(items, savings, item_id):
+def mark_bought(items, savings, item_id, real_price=None):
     """Markiert einen Wunsch als gekauft und trägt die Ausgabe ins Kassenbuch ein.
+
+    real_price: der echte Preis an der Kasse (wichtig bei geschätzten Preisen).
+    Leer lassen = der Preis aus der Liste.
+    Das zurückgelegte Geld für diesen Wunsch wird dabei "aufgebraucht".
 
     Wirft einen ValueError, wenn das Geld nicht reicht (der Kontostand darf nie negativ werden).
     """
     for item in items:
         if item.id == item_id and not item.bought:
-            money = round(balance(savings), 2)
-            if item.price > money:
-                raise ValueError(f"Dafür reicht das Geld nicht: Es fehlen noch {item.price - money:.2f} CHF.")
+            price = item.price
+            if real_price is not None:
+                price = to_number(real_price, "Preis")
+                if price <= 0:
+                    raise ValueError("Preis muss grösser als 0 sein.")
+            to_pay = round(price - item.paid, 2)   # Teilzahlungen sind schon im Kassenbuch
+            if to_pay < 0:
+                raise ValueError(f"Preis: Es wurden schon {chf(item.paid)} CHF bezahlt – mehr als dieser Preis.")
+            money = available_for(item, items, savings)
+            if to_pay > money:
+                raise ValueError(f"Dafür reicht das Geld nicht: Es fehlen noch {chf(to_pay - money)} CHF.")
+            item.price = price
+            item.estimated = False   # jetzt kennen wir den echten Preis
+            item.reserved = 0.0      # das zurückgelegte Geld ist jetzt ausgegeben
             item.bought = True
-            savings.append(Saving(date.today(), -item.price, "bought", item.name))
+            item.bought_on = date.today()
+            if to_pay > 0:
+                savings.append(Saving(date.today(), -to_pay, "bought", item.name))
             return True
     return False
 
@@ -101,17 +162,21 @@ def unmark_bought(items, savings, item_id):
     for item in items:
         if item.id == item_id and item.bought:
             item.bought = False
+            item.bought_on = None
             # Die passende Ausgabe suchen – von hinten, damit die neueste gefunden wird
             for saving in reversed(savings):
-                if saving.source == "bought" and saving.note == item.name and saving.amount == -item.price:
+                if saving.source == "bought" and saving.note == item.name and saving.amount == -item.remaining():
                     savings.remove(saving)
                     break
             return True
     return False
 
 
-def edit_item(items, item_id, name, price, priority, note=""):
-    """Ändert Name, Preis, Priorität und Notiz eines Wunsches.
+def edit_item(items, item_id, name, price, priority, note="", for_whom=None, estimated=None, due=None,
+              link=None):
+    """Ändert Name, Preis, Priorität, Notiz (und optional Empfänger und "geschätzt") eines Wunsches.
+
+    for_whom / estimated / due / link: None = nicht ändern (due="" löscht das Datum).
 
     Gibt False zurück, wenn es den Wunsch nicht gibt.
     Wirft einen ValueError, wenn eine Eingabe ungültig ist.
@@ -121,28 +186,44 @@ def edit_item(items, item_id, name, price, priority, note=""):
     if price <= 0:
         raise ValueError("Preis muss grösser als 0 sein.")
     priority = check_priority(priority)
+    new_due = parse_due(due) if due is not None else None   # prüfen, bevor etwas geändert wird
+    new_link = check_link(link) if link is not None else None
 
     for item in items:
         if item.id == item_id:
+            if price < item.paid:
+                raise ValueError(f"Preis: Es wurden schon {chf(item.paid)} CHF bezahlt – der Preis kann nicht kleiner sein.")
             item.name = name
             item.price = price
             item.priority = priority
             item.note = str(note).strip()
+            if for_whom is not None:
+                item.for_whom = str(for_whom).strip()
+            if estimated is not None:
+                item.estimated = bool(estimated)
+            if due is not None:
+                item.due = new_due
+            if link is not None:
+                item.link = new_link
+            # Wird der Wunsch billiger, darf nicht mehr zurückgelegt sein als er kostet
+            item.reserved = min(item.reserved, item.remaining())
             return True
     return False
 
 
 def search_items(items, text):
-    """Gibt nur die Wünsche zurück, deren Name oder Notiz den Suchtext enthält (Gross/klein egal)."""
+    """Gibt nur die Wünsche zurück, deren Name, Notiz oder Empfänger den Suchtext enthält (Gross/klein egal)."""
     text = text.strip().lower()
     if not text:
         return list(items)
-    return [item for item in items if text in item.name.lower() or text in item.note.lower()]
+    return [item for item in items
+            if text in item.name.lower() or text in item.note.lower() or text in item.for_whom.lower()]
 
 
-def add_saving(savings, amount, source, note=""):
+def add_saving(savings, amount, source, note="", reserved=0.0):
     """Trägt eine Einzahlung (positiv) oder Ausgabe (negativ) mit heutigem Datum ein.
 
+    reserved: so viel Geld ist für Wünsche zurückgelegt – das darf man nicht für anderes ausgeben.
     Wirft einen ValueError, wenn eine Eingabe ungültig ist oder der Kontostand negativ würde.
     """
     amount = to_number(amount, "Betrag")
@@ -151,6 +232,9 @@ def add_saving(savings, amount, source, note=""):
     money = round(balance(savings), 2)
     if amount < 0 and -amount > money:
         raise ValueError(f"So viel Geld ist nicht da: Der Kontostand ist {money:.2f} CHF.")
+    if amount < 0 and -amount > round(money - reserved, 2):
+        raise ValueError(f"So viel Geld ist nicht frei: Nur {chf(money - reserved)} CHF sind frei, "
+                         f"{chf(reserved)} CHF sind für Wünsche zurückgelegt.")
     source = check_text(source, "Quelle")
 
     savings.append(Saving(date=date.today(), amount=amount, source=source, note=str(note).strip()))
@@ -166,21 +250,366 @@ def chf(amount):
     return f"{amount:,.2f}".replace(",", "'")
 
 
-def item_status(item, savings):
-    """Kurzer Text für die Status-Spalte: gekauft, leistbar oder wie viel fehlt."""
+def item_status(item, savings, items=()):
+    """Kurzer Text für die Status-Spalte: gekauft, leistbar oder wie viel fehlt.
+
+    items: alle Wünsche – nötig, damit zurückgelegtes Geld richtig gezählt wird.
+    """
     if item.bought:
         return "gekauft"
-    money = balance(savings)
-    if item.price <= money:
+    if items:
+        money = available_for(item, items, savings)
+    else:
+        money = balance(savings)
+    if item.remaining() <= money:
         return "✓ leistbar"
-    return f"fehlt {chf(item.price - money)}"
+    return f"fehlt {chf(item.remaining() - money)}"
 
 
 def now_affordable(items, savings):
     """Namen aller offenen Wünsche, die man sich jetzt leisten kann – wichtigste zuerst."""
     affordable_items = []
     for item in sort_items(items):
-        if item_status(item, savings) == "✓ leistbar":
+        if item_status(item, savings, items) == "✓ leistbar":
             affordable_items.append(item.name)
     return affordable_items
 
+
+
+# ---------- Geschenke ----------
+
+def is_gift(item):
+    """True, wenn der Wunsch für jemand anderen ist."""
+    return item.for_whom != ""
+
+
+def display_name(item):
+    """Name mit Empfänger, z.B. "Schal (für Mama)" – für Meldungen und Fenstertitel."""
+    if is_gift(item):
+        return f"{item.name} (für {item.for_whom})"
+    return item.name
+
+
+def gift_text(item):
+    """Text fürs Geschenk-Abzeichen, z.B. "für Mama · bis 03.03.2027". Leer, wenn kein Geschenk."""
+    if not is_gift(item):
+        return ""
+    text = f"für {item.for_whom}"
+    if item.due:
+        text += f" · bis {item.due.strftime('%d.%m.%Y')}"
+    return text
+
+
+def due_gifts(items, today=None, days=30):
+    """Offene Geschenke, die in den nächsten `days` Tagen fällig sind (oder schon vorbei).
+
+    Gibt eine Liste von (item, tage_bis_fällig) zurück, das dringendste zuerst.
+    """
+    today = today or date.today()
+    result = []
+    for item in items:
+        if not item.bought and is_gift(item) and item.due is not None:
+            days_left = (item.due - today).days
+            if days_left <= days:
+                result.append((item, days_left))
+    return sorted(result, key=lambda pair: pair[1])
+
+
+def days_text(days_left):
+    """0 -> "heute", 1 -> "morgen", 5 -> "in 5 Tagen", -2 -> "seit 2 Tagen vorbei"."""
+    if days_left == 0:
+        return "heute"
+    if days_left == 1:
+        return "morgen"
+    if days_left == -1:
+        return "seit gestern vorbei"
+    if days_left < 0:
+        return f"seit {-days_left} Tagen vorbei"
+    return f"in {days_left} Tagen"
+
+
+def price_text(item):
+    """Preis für die Tabelle: geschätzte Preise mit "ca." davor."""
+    return ("ca. " if item.estimated else "") + chf(item.price)
+
+
+# ---------- Geld zurücklegen ----------
+
+def reserve(items, savings, item_id, amount):
+    """Legt für einen Wunsch ZUSÄTZLICH Geld zurück (z.B. +20). Gibt den neuen Gesamtbetrag zurück.
+
+    Wirft einen ValueError, wenn der Betrag ungültig ist oder nicht genug freies Geld da ist.
+    """
+    amount = to_number(amount, "Betrag")
+    if amount <= 0:
+        raise ValueError("Betrag muss grösser als 0 sein.")
+    for item in items:
+        if item.id == item_id and not item.bought:
+            reserve_money(items, savings, item_id, round(item.reserved + amount, 2))
+            return item.reserved
+    raise ValueError("Diesen offenen Wunsch gibt es nicht.")
+
+
+def release(items, item_id):
+    """Gibt das zurückgelegte Geld eines Wunsches wieder frei. Gibt den freigegebenen Betrag zurück."""
+    for item in items:
+        if item.id == item_id:
+            amount = item.reserved
+            item.reserved = 0.0
+            return amount
+    return 0.0
+
+
+def reserve_money(items, savings, item_id, amount):
+    """Legt für einen Wunsch Geld zurück (amount = neuer Gesamtbetrag, 0 = alles freigeben).
+
+    Das Geld bleibt im Kontostand, ist aber für andere Ausgaben gesperrt.
+    Gibt False zurück, wenn es den (offenen) Wunsch nicht gibt.
+    Wirft einen ValueError, wenn der Betrag ungültig ist oder nicht genug freies Geld da ist.
+    """
+    amount = to_number(amount, "Betrag")
+    if amount < 0:
+        raise ValueError("Betrag darf nicht negativ sein.")
+    for item in items:
+        if item.id == item_id and not item.bought:
+            if amount > item.remaining():
+                raise ValueError(f"Mehr als der Preis ({chf(item.remaining())} CHF) braucht es nicht – "
+                                 f"noch möglich: {chf(item.remaining() - item.reserved)} CHF.")
+            money = available_for(item, items, savings)
+            if amount > money:
+                raise ValueError(f"So viel Geld ist nicht frei: Frei sind nur {chf(money - item.reserved)} CHF.")
+            item.reserved = amount
+            return True
+    return False
+
+
+# ---------- Kassenbuch ----------
+
+MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni",
+          "Juli", "August", "September", "Oktober", "November", "Dezember"]
+
+
+def month_name(day):
+    """z.B. date(2026, 12, 5) -> "Dezember 2026"."""
+    return f"{MONTHS[day.month - 1]} {day.year}"
+
+
+def monthly_totals(savings):
+    """Einnahmen, Ausgaben und Saldo pro Monat – neuester Monat zuerst.
+
+    Gibt eine Liste von Dictionaries zurück:
+    {"month": "Dezember 2026", "income": 50.0, "expense": -10.0, "total": 40.0}
+    """
+    months = {}
+    for saving in savings:
+        key = (saving.date.year, saving.date.month)
+        if key not in months:
+            months[key] = {"month": month_name(saving.date), "income": 0.0, "expense": 0.0}
+        if saving.amount > 0:
+            months[key]["income"] += saving.amount
+        else:
+            months[key]["expense"] += saving.amount
+
+    result = []
+    for key in sorted(months, reverse=True):
+        row = months[key]
+        row["total"] = row["income"] + row["expense"]
+        result.append(row)
+    return result
+
+
+def delete_saving(items, savings, index):
+    """Löscht den Eintrag an dieser Stelle aus dem Kassenbuch.
+
+    Wirft einen ValueError, wenn es ein Kauf ist (dafür gibt es "Kauf rückgängig machen")
+    oder wenn danach zu wenig Geld da wäre.
+    """
+    if not 0 <= index < len(savings):
+        raise ValueError("Diesen Eintrag gibt es nicht.")
+    saving = savings[index]
+    if saving.source == "bought":
+        raise ValueError("Käufe bitte in der Liste mit „Kauf rückgängig machen“ zurücknehmen.")
+    if saving.source == "paid":
+        raise ValueError("Teilzahlungen bitte direkt danach mit „Rückgängig“ zurücknehmen.")
+    money_after = round(balance(savings) - saving.amount, 2)
+    if money_after < 0:
+        raise ValueError(f"Geht nicht: Der Kontostand wäre danach {chf(money_after)} CHF.")
+    if money_after < round(reserved_total(items), 2):
+        raise ValueError("Geht nicht: Dann wäre weniger Geld da, als für Wünsche zurückgelegt ist.")
+    savings.pop(index)
+
+
+# ---------- Teilzahlungen ("Teil bezahlen", z.B. Anzahlung oder einzelne Fahrlektionen) ----------
+
+def pay_part(items, savings, item_id, amount, note=""):
+    """Bezahlt einen Teil eines Wunsches, z.B. eine Anzahlung oder eine Fahrlektion.
+
+    Das Geld kommt zuerst aus dem, was für diesen Wunsch zurückgelegt ist,
+    der Rest aus dem freien Geld. Die Ausgabe kommt ins Kassenbuch (Quelle "paid").
+    Gibt zurück, wie viel danach noch zurückgelegt ist.
+    """
+    amount = to_number(amount, "Betrag")
+    if amount <= 0:
+        raise ValueError("Betrag muss grösser als 0 sein.")
+    for item in items:
+        if item.id == item_id and not item.bought:
+            # Bei einem genauen Preis kann man nicht mehr bezahlen, als noch offen ist.
+            # Bei "ca." schon – der echte Preis kann ja höher sein.
+            if not item.estimated and amount > item.remaining():
+                raise ValueError(f"Betrag: Es sind nur noch {chf(item.remaining())} CHF offen.")
+            money = available_for(item, items, savings)   # zurückgelegt + frei
+            if amount > money:
+                raise ValueError(f"Betrag: So viel Geld ist nicht da – möglich sind {chf(money)} CHF.")
+            from_reserve = min(item.reserved, amount)
+            item.reserved = round(item.reserved - from_reserve, 2)
+            item.paid = round(item.paid + amount, 2)
+            text = item.name + (f" – {str(note).strip()}" if str(note).strip() else "")
+            savings.append(Saving(date.today(), -amount, "paid", text))
+            return item.reserved
+    raise ValueError("Diesen offenen Wunsch gibt es nicht.")
+
+
+pay_from_reserve = pay_part   # alter Name – funktioniert weiterhin
+
+
+def finish_item(items, item_id):
+    """Wunsch ist erledigt (z.B. Fahrprüfung bestanden): gilt als gekauft, der Rest wird wieder frei.
+
+    Der Preis wird auf das gesetzt, was wirklich bezahlt wurde. Gibt den freigegebenen Betrag zurück.
+    """
+    for item in items:
+        if item.id == item_id and not item.bought:
+            freed = item.reserved
+            item.price = item.paid if item.paid > 0 else item.price
+            item.estimated = False
+            item.reserved = 0.0
+            item.bought = True
+            item.bought_on = date.today()
+            return freed
+    raise ValueError("Diesen offenen Wunsch gibt es nicht.")
+
+
+def bought_text(item):
+    """z.B. "gekauft am 12.12.2026" (leer, wenn nicht gekauft oder Datum unbekannt)."""
+    if item.bought and item.bought_on:
+        return f"gekauft am {item.bought_on.strftime('%d.%m.%Y')}"
+    return ""
+
+
+# ---------- Wiederkehrende Einnahmen ----------
+
+EVERY = {"week": "jede Woche", "month": "jeden Monat"}
+
+
+def next_date(day, every):
+    """Das nächste Datum: eine Woche oder einen Monat später.
+
+    Bei Monaten bleibt der Tag gleich – gibt es ihn nicht (31. Februar), nimmt man den letzten Tag.
+    """
+    if every == "week":
+        return day + timedelta(days=7)
+    year, month = (day.year + 1, 1) if day.month == 12 else (day.year, day.month + 1)
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(day.day, last_day))
+
+
+def add_recurring(recurring, amount, source, every, note="", start=None):
+    """Legt eine neue wiederkehrende Einnahme an. Die erste Zahlung trägt man selbst ein,
+    darum ist "next" eine Woche bzw. einen Monat nach start (Standard: heute). Gibt sie zurück."""
+    amount = to_number(amount, "Betrag")
+    if amount <= 0:
+        raise ValueError("Wiederholen geht nur bei Einnahmen (Betrag grösser als 0).")
+    if every not in EVERY:
+        raise ValueError("every muss 'week' oder 'month' sein.")
+    source = check_text(source, "Quelle")
+    entry = Recurring(id=max((r.id for r in recurring), default=0) + 1, amount=amount, source=source,
+                      every=every, next=next_date(start or date.today(), every), note=str(note).strip())
+    recurring.append(entry)
+    return entry
+
+
+def delete_recurring(recurring, recurring_id):
+    """Entfernt eine wiederkehrende Einnahme (bereits eingetragene Zahlungen bleiben)."""
+    for entry in recurring:
+        if entry.id == recurring_id:
+            recurring.remove(entry)
+            return True
+    return False
+
+
+def apply_recurring(recurring, savings, today=None):
+    """Trägt alle wiederkehrenden Einnahmen ein, die bis heute fällig waren (auch mehrere verpasste).
+
+    Gibt die Liste der neu eingetragenen Savings zurück.
+    """
+    today = today or date.today()
+    added = []
+    for entry in recurring:
+        while entry.next <= today:
+            saving = Saving(entry.next, entry.amount, entry.source, entry.note, auto=True)
+            savings.append(saving)
+            added.append(saving)
+            entry.next = next_date(entry.next, entry.every)
+    savings.sort(key=lambda saving: saving.date)   # Kassenbuch bleibt nach Datum geordnet
+    return added
+
+
+def recurring_text(entry):
+    """z.B. "Taschengeld · jede Woche · nächste: 23.12.2026"."""
+    return f"{entry.source} · {EVERY[entry.every]} · nächste: {entry.next.strftime('%d.%m.%Y')}"
+
+
+# ---------- Kassenbuch: Filter, Suche, Diagramm ----------
+
+def month_options(savings):
+    """Alle Monate mit Einträgen, neuester zuerst: [("2026-12", "Dezember 2026"), …]."""
+    keys = sorted({(s.date.year, s.date.month) for s in savings}, reverse=True)
+    return [(f"{year}-{month:02d}", month_name(date(year, month, 1))) for year, month in keys]
+
+
+def filter_savings(savings, kind="Alle", month="", text=""):
+    """Einträge nach Art ("Alle", "Einnahmen", "Ausgaben"), Monat ("2026-12" oder "") und Suchtext.
+
+    Gibt eine Liste von (Stelle in savings, Saving) zurück – die Stelle braucht man zum Löschen.
+    """
+    text = text.strip().lower()
+    result = []
+    for index, saving in enumerate(savings):
+        if kind == "Einnahmen" and saving.amount <= 0:
+            continue
+        if kind == "Ausgaben" and saving.amount >= 0:
+            continue
+        if month and saving.date.strftime("%Y-%m") != month:
+            continue
+        if text and text not in saving.source.lower() and text not in saving.note.lower():
+            continue
+        result.append((index, saving))
+    return result
+
+
+def balance_by_month(savings, count=6):
+    """Für das Diagramm: die letzten `count` Monate mit Einnahmen, Ausgaben und Kontostand am Monatsende.
+
+    Liste von Dictionaries, ältester Monat zuerst. Monate ohne Einträge zählen auch (mit 0).
+    """
+    if not savings:
+        return []
+    last = max(s.date for s in savings)
+    months = []
+    year, month = last.year, last.month
+    for _ in range(count):
+        months.append((year, month))
+        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+    months.reverse()
+
+    result = []
+    for year, month in months:
+        in_month = [s for s in savings if (s.date.year, s.date.month) == (year, month)]
+        end = [s for s in savings if (s.date.year, s.date.month) <= (year, month)]
+        result.append({
+            "label": MONTHS[month - 1][:3],
+            "income": sum(s.amount for s in in_month if s.amount > 0),
+            "expense": sum(s.amount for s in in_month if s.amount < 0),
+            "balance": sum(s.amount for s in end),
+        })
+    return result

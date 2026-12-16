@@ -13,12 +13,24 @@ from wishlist.logic import (
     balance,
     chf,
     delete_item,
+    delete_saving,
+    days_text,
+    display_name,
+    due_gifts,
     edit_item,
+    gift_text,
+    free_money,
     item_status,
     mark_bought,
     missing,
+    monthly_totals,
     now_affordable,
     open_total,
+    parse_due,
+    price_text,
+    release,
+    reserve,
+    reserve_money,
     search_items,
     sort_items,
     unmark_bought,
@@ -254,3 +266,177 @@ def test_now_affordable_finds_cheap_items_most_important_first():
     result = now_affordable(items, make_savings())   # Kontostand 10
 
     assert result == ["Gloves", "Bell"]               # Priorität 1 vor 4
+
+
+# ---------- 11. Geschenke ----------
+
+def test_add_item_gift_and_estimated():
+    items = []
+    add_item(items, "Schal", "30", 2, for_whom=" Mama ", estimated=True)
+    assert items[0].for_whom == "Mama"          # Leerzeichen weg
+    assert items[0].estimated is True
+
+
+def test_display_name_and_price_text():
+    gift = Item(id=1, name="Schal", price=30.0, priority=1, bought=False, for_whom="Mama", estimated=True)
+    assert display_name(gift) == "Schal (für Mama)"
+    assert price_text(gift) == "ca. 30.00"
+    assert display_name(make_items()[0]) == "Bike"    # kein Geschenk -> nur der Name
+
+
+def test_search_finds_recipient():
+    items = make_items() + [Item(id=3, name="Schal", price=30.0, priority=1, bought=False, for_whom="Mama")]
+    assert [item.name for item in search_items(items, "mama")] == ["Schal"]
+
+
+# ---------- 12. Geld zurücklegen ----------
+
+def test_reserve_money_keeps_balance_but_lowers_free_money():
+    items = make_items()
+    savings = make_rich_savings()                    # Kontostand 310
+    assert reserve_money(items, savings, 1, "100") is True
+    assert balance(savings) == 310                   # Geld ist noch da ...
+    assert free_money(items, savings) == 210         # ... aber 100 sind gesperrt
+
+
+def test_reserve_money_not_more_than_price():
+    with pytest.raises(ValueError):
+        reserve_money(make_items(), make_rich_savings(), 1, 300)   # Bike kostet nur 250
+
+
+def test_reserve_money_not_more_than_free_money():
+    with pytest.raises(ValueError):
+        reserve_money(make_items(), make_savings(), 1, 50)         # nur 10 CHF da
+
+
+def test_reserve_zero_releases_money():
+    items = make_items()
+    savings = make_rich_savings()
+    reserve_money(items, savings, 1, 100)
+    reserve_money(items, savings, 1, 0)
+    assert free_money(items, savings) == 310
+
+
+def test_expense_cannot_use_reserved_money():
+    items = make_items()
+    savings = make_rich_savings()                    # 310
+    reserve_money(items, savings, 1, 250)            # frei: 60
+    with pytest.raises(ValueError):
+        add_saving(savings, -100, "spent", reserved=250)
+    add_saving(savings, -60, "spent", reserved=250)  # genau das freie Geld geht
+    assert balance(savings) == 250
+
+
+def test_other_item_status_counts_only_free_money():
+    items = make_items() + [Item(id=3, name="Bell", price=80.0, priority=3, bought=False)]
+    savings = make_rich_savings()                    # 310
+    reserve_money(items, savings, 1, 250)            # frei: 60
+    assert item_status(items[2], savings, items) == "fehlt 20.00"
+    assert item_status(items[0], savings, items) == "✓ leistbar"   # Bike: Geld liegt bereit
+
+
+def test_buying_uses_reserved_money():
+    items = make_items()
+    savings = make_rich_savings()
+    reserve_money(items, savings, 1, 250)
+    mark_bought(items, savings, 1)
+    assert items[0].reserved == 0
+    assert free_money(items, savings) == 60
+
+
+# ---------- 14. Geschätzter Preis ----------
+
+def test_mark_bought_with_real_price():
+    items = [Item(id=1, name="Ninja", price=3000.0, priority=1, bought=False, estimated=True)]
+    savings = [Saving(date=date(2026, 12, 1), amount=3500.0, source="job")]
+    mark_bought(items, savings, 1, real_price="3'150".replace("'", ""))
+    assert items[0].price == 3150
+    assert items[0].estimated is False
+    assert balance(savings) == 350
+
+
+def test_mark_bought_real_price_too_high_raises():
+    items = [Item(id=1, name="Ninja", price=3000.0, priority=1, bought=False, estimated=True)]
+    savings = [Saving(date=date(2026, 12, 1), amount=3000.0, source="job")]
+    with pytest.raises(ValueError):
+        mark_bought(items, savings, 1, real_price=3100)
+    assert items[0].bought is False
+
+
+# ---------- 13. Kassenbuch ----------
+
+def test_monthly_totals_newest_month_first():
+    savings = make_savings() + [Saving(date=date(2026, 11, 3), amount=50.0, source="gift")]
+    result = monthly_totals(savings)
+    assert result[0] == {"month": "November 2026", "income": 50.0, "expense": 0.0, "total": 50.0}
+    assert result[1] == {"month": "Oktober 2026", "income": 20.0, "expense": -10.0, "total": 10.0}
+
+
+def test_delete_saving_removes_entry():
+    savings = make_savings()
+    delete_saving([], savings, 1)                    # die Ausgabe -10 löschen
+    assert balance(savings) == 20
+
+
+def test_delete_saving_refuses_purchase():
+    items = make_items()
+    savings = make_rich_savings()
+    mark_bought(items, savings, 1)
+    with pytest.raises(ValueError):
+        delete_saving(items, savings, len(savings) - 1)
+
+
+def test_delete_saving_refuses_negative_balance():
+    savings = make_savings()                         # +20, -10
+    with pytest.raises(ValueError):
+        delete_saving([], savings, 0)                # ohne die +20 wäre es -10
+    assert len(savings) == 2
+
+
+# ---------- Vorlage: Bis wann?, Zurücklegen mit +Betrag ----------
+
+def test_parse_due_accepts_swiss_date_and_empty():
+    assert parse_due("3.3.2027") == date(2027, 3, 3)
+    assert parse_due("") is None
+    with pytest.raises(ValueError):
+        parse_due("morgen")
+
+
+def test_gift_text_with_date():
+    gift = Item(id=1, name="Schal", price=30.0, priority=1, bought=False,
+                for_whom="Mama", due=date(2027, 3, 3))
+    assert gift_text(gift) == "für Mama · bis 03.03.2027"
+    assert gift_text(make_items()[0]) == ""            # kein Geschenk
+
+
+def test_due_gifts_only_next_30_days_most_urgent_first():
+    today = date(2027, 3, 1)
+    items = [
+        Item(id=1, name="Schal", price=30.0, priority=1, bought=False, for_whom="Mama", due=date(2027, 3, 20)),
+        Item(id=2, name="Buch", price=20.0, priority=1, bought=False, for_whom="Papa", due=date(2027, 3, 2)),
+        Item(id=3, name="Uhr", price=90.0, priority=1, bought=False, for_whom="Tim", due=date(2027, 6, 1)),
+    ]
+    result = due_gifts(items, today)
+    assert [(item.name, days) for item, days in result] == [("Buch", 1), ("Schal", 19)]
+
+
+def test_days_text():
+    assert days_text(0) == "heute"
+    assert days_text(1) == "morgen"
+    assert days_text(5) == "in 5 Tagen"
+    assert days_text(-2) == "seit 2 Tagen vorbei"
+
+
+def test_reserve_adds_and_release_frees():
+    items = make_items()
+    savings = make_rich_savings()                      # 310
+    reserve(items, savings, 1, 20)
+    assert reserve(items, savings, 1, "10") == 30      # 20 + 10
+    assert release(items, 1) == 30
+    assert free_money(items, savings) == 310
+
+
+def test_edit_item_can_remove_due_date():
+    items = [Item(id=1, name="Schal", price=30.0, priority=1, bought=False, for_whom="Mama", due=date(2027, 3, 3))]
+    edit_item(items, 1, "Schal", 30, 1, due="")
+    assert items[0].due is None

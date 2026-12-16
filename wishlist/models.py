@@ -11,17 +11,39 @@ class Item:
     priority: int  # 1 = am wichtigsten
     bought: bool
     note: str = ""
+    for_whom: str = ""       # leer = für mich, sonst Geschenk für diese Person
+    reserved: float = 0.0    # so viel Geld ist schon für diesen Wunsch zurückgelegt
+    estimated: bool = False  # True = Preis ist nur geschätzt ("ca.")
+    due: date | None = None  # Geschenke: bis wann man es braucht (None = egal)
+    link: str = ""               # Link zum Produkt im Internet (optional)
+    bought_on: date | None = None  # wann gekauft
+    paid: float = 0.0            # schon in Teilen bezahlt (z.B. Anzahlung, Fahrlektionen)
+
+    # Die Spalten in items.csv (in dieser Reihenfolge)
+    FIELDS = ["id", "item", "price", "priority", "bought", "note", "for", "reserved", "estimated", "due",
+              "link", "bought_on", "paid"]
 
     @classmethod
     def from_row(cls, row):
-        """Macht aus einer CSV-Zeile (Dictionary mit Text) ein Item."""
+        """Macht aus einer CSV-Zeile (Dictionary mit Text) ein Item.
+
+        Die neuen Spalten holen wir mit .get(): So funktionieren auch alte CSV-Dateien,
+        in denen es "for", "reserved" und "estimated" noch gar nicht gibt.
+        """
         return cls(
             id=int(row["id"]),
             name=row["item"],
             price=float(row["price"]),
             priority=int(row["priority"]),
             bought=row["bought"] == "yes",
-            note=row["note"],
+            note=row.get("note") or "",
+            for_whom=row.get("for") or "",
+            reserved=float(row.get("reserved") or 0),
+            estimated=row.get("estimated") == "yes",
+            due=date.fromisoformat(row["due"]) if row.get("due") else None,
+            link=row.get("link") or "",
+            bought_on=date.fromisoformat(row["bought_on"]) if row.get("bought_on") else None,
+            paid=float(row.get("paid") or 0),
         )
 
     def to_row(self):
@@ -33,7 +55,18 @@ class Item:
             "priority": str(self.priority),
             "bought": "yes" if self.bought else "no",
             "note": self.note,
+            "for": self.for_whom,
+            "reserved": f"{self.reserved:.2f}",
+            "estimated": "yes" if self.estimated else "no",
+            "due": self.due.isoformat() if self.due else "",
+            "link": self.link,
+            "bought_on": self.bought_on.isoformat() if self.bought_on else "",
+            "paid": f"{self.paid:.2f}",
         }
+
+    def remaining(self):
+        """Was noch zu bezahlen ist: Preis minus das, was schon in Teilen bezahlt wurde."""
+        return round(self.price - self.paid, 2)
 
 
 @dataclass
@@ -43,6 +76,9 @@ class Saving:
     amount: float  # positiv = Einnahme, negativ = Ausgabe
     source: str
     note: str = ""
+    auto: bool = False  # True = automatisch eingetragen (wiederkehrende Einnahme)
+
+    FIELDS = ["date", "amount", "source", "note", "auto"]
 
     @classmethod
     def from_row(cls, row):
@@ -51,7 +87,8 @@ class Saving:
             date=date.fromisoformat(row["date"]),
             amount=float(row["amount"]),
             source=row["source"],
-            note=row["note"],
+            note=row.get("note") or "",
+            auto=row.get("auto") == "yes",
         )
 
     def to_row(self):
@@ -60,5 +97,40 @@ class Saving:
             "date": self.date.isoformat(),
             "amount": f"{self.amount:.2f}",
             "source": self.source,
+            "note": self.note,
+            "auto": "yes" if self.auto else "no",
+        }
+
+
+@dataclass
+class Recurring:
+    """Eine wiederkehrende Einnahme aus recurring.csv, z.B. jede Woche 20 CHF Taschengeld."""
+    id: int
+    amount: float
+    source: str
+    every: str        # "week" oder "month"
+    next: date        # wann sie das nächste Mal eingetragen wird
+    note: str = ""
+
+    FIELDS = ["id", "amount", "source", "every", "next", "note"]
+
+    @classmethod
+    def from_row(cls, row):
+        return cls(
+            id=int(row["id"]),
+            amount=float(row["amount"]),
+            source=row["source"],
+            every=row["every"],
+            next=date.fromisoformat(row["next"]),
+            note=row.get("note") or "",
+        )
+
+    def to_row(self):
+        return {
+            "id": str(self.id),
+            "amount": f"{self.amount:.2f}",
+            "source": self.source,
+            "every": self.every,
+            "next": self.next.isoformat(),
             "note": self.note,
         }
