@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tkinter as tk
 import webbrowser
+from tkinter import filedialog
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
@@ -11,6 +12,7 @@ from tkinter import ttk
 
 import customtkinter as ctk
 
+from .export import export_csv, export_xlsx
 from .itemlist import ItemList
 from .logic import (
     EVERY,
@@ -36,6 +38,7 @@ from .logic import (
     display_name,
     due_gifts,
     edit_item,
+    edit_saving,
     filter_savings,
     finish_item,
     free_money,
@@ -48,6 +51,7 @@ from .logic import (
     month_options,
     now_affordable,
     open_total,
+    parse_day,
     pay_part,
     price_text,
     recurring_text,
@@ -97,8 +101,10 @@ SHORTCUTS = (
     "Strg+R   Geld zurücklegen\n"
     "Strg+B   Wünsche ↔ Kassenbuch\n"
     "Strg+L   hell ↔ dunkel\n"
+    "Strg+H   Beträge verstecken/zeigen\n"
+    "Rechtsklick auf Wunsch = Menü\n"
     "Entf       löschen\n"
-    "Strg+Z   rückgängig\n"
+    "Strg+Z   rückgängig (mehrmals)\n"
     "Enter     Formular abschicken\n"
     "Esc         Auswahl aufheben"
 )
@@ -114,6 +120,15 @@ def resource_path(relative):
     """
     base = getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)
     return Path(base) / relative
+
+
+# Beträge verstecken (Auge-Knopf): wird von WishlistApp.toggle_hidden umgeschaltet
+HIDDEN = {"on": False}
+
+
+def show_chf(amount):
+    """Betrag im Schweizer Format – oder "••••", wenn die Beträge versteckt sind."""
+    return "••••" if HIDDEN["on"] else chf(amount)
 
 
 def plural(count, one, many):
@@ -194,7 +209,7 @@ class WishlistApp(ctk.CTk):
         self.filter = "Offen"        # "Offen", "Geschenke", "Gekauft" oder "Alle"
         self.sort_key = "priority"   # "priority", "name" oder "price"
         self.view = "Wünsche"        # "Wünsche" oder "Kassenbuch"
-        self.undo_snapshot = None    # Kopie der Daten vor der letzten Aktion (für "Rückgängig")
+        self.undo_stack = []         # Kopien der Daten vor den letzten Aktionen (für "Rückgängig", max. 20)
         self.toast = None            # die Meldung unten
         self.toast_timer = None
         self.reserve_item_id = None
@@ -273,6 +288,14 @@ class WishlistApp(ctk.CTk):
                                            image=make_icon("shield", color=OK_TITLE), compound="left",
                                            command=lambda: BackupDialog(self))
         self.backup_button.pack(side="right", padx=10)
+        self.icon_eye = make_icon("eye", color=GREY_TEXT, size=18)
+        self.icon_eye_off = make_icon("eye_off", color=GREY_TEXT, size=18)
+        self.eye_button = ctk.CTkButton(header, text="", width=44, height=34, fg_color="transparent",
+                                        border_width=1, border_color=BORDER, hover_color=HOVER,
+                                        image=self.icon_eye, command=self.toggle_hidden)
+        self.eye_button.pack(side="right")
+        Tooltip(self.eye_button, "Beträge verstecken oder zeigen (Strg+H)\n"
+                                 "Praktisch, wenn jemand neben dir sitzt.")
         self.update_header()
 
     def update_header(self):
@@ -283,6 +306,7 @@ class WishlistApp(ctk.CTk):
             self.backup_button.configure(text=f"Backup {when.strftime('%d.%m. %H:%M')}")
         else:
             self.backup_button.configure(text="Noch kein Backup")
+        self.eye_button.configure(image=self.icon_eye_off if HIDDEN["on"] else self.icon_eye)
         if is_dark():
             self.theme_button.configure(text="Hell", image=self.icon_sun)
         else:
@@ -314,7 +338,7 @@ class WishlistApp(ctk.CTk):
         for saving in self.auto_added:
             key = (saving.source, saving.amount)
             groups[key] = groups.get(key, 0) + 1
-        text = ", ".join(f"{count} × +{chf(amount)} {source}" for (source, amount), count in groups.items())
+        text = ", ".join(f"{count} × +{show_chf(amount)} {source}" for (source, amount), count in groups.items())
 
         box = ctk.CTkFrame(self, fg_color=INFO_BG, border_color=INFO_BORDER, border_width=1)
         box.pack(fill="x", padx=20, pady=(10, 0))
@@ -417,6 +441,13 @@ class WishlistApp(ctk.CTk):
     def toggle_view(self):
         self.show_view("Wünsche" if self.view == "Kassenbuch" else "Kassenbuch")
 
+    def toggle_hidden(self):
+        """Auge-Knopf: alle Beträge durch •••• ersetzen oder wieder zeigen."""
+        HIDDEN["on"] = not HIDDEN["on"]
+        self.update_header()
+        self.refresh()
+        self.show_toast("Beträge versteckt" if HIDDEN["on"] else "Beträge sichtbar")
+
     def toggle_theme(self):
         """Hell <-> dunkel. CTk-Widgets wechseln selbst, Tabelle und Diagramm färben wir neu ein."""
         mode = "light" if is_dark() else "dark"
@@ -462,7 +493,7 @@ class WishlistApp(ctk.CTk):
         self.list_box = ctk.CTkFrame(parent, fg_color="transparent")
         self.list_box.pack(fill="both", expand=True, padx=16)
         self.table = ItemList(self.list_box, on_sort=self.on_sort, on_select=self.update_buttons,
-                              on_double=self.on_edit, on_link=self.open_link,
+                              on_double=self.on_edit, on_link=self.open_link, on_menu=self.show_item_menu,
                               gift_icon=make_icon("gift", color=BLUE_TEXT, size=14),
                               link_icon=make_icon("link", color=LINK, size=12))
         self.table.pack(fill="both", expand=True)
@@ -614,6 +645,8 @@ class WishlistApp(ctk.CTk):
                       command=lambda: self.select_tab("Kategorien")).pack(anchor="w", padx=6)
 
         self.amount_entry = self.make_field(money, "Betrag (CHF)", "z.B. 20")
+        self.money_date_entry = self.make_field(money, "Datum", "TT.MM.JJJJ")
+        self.money_date_entry.insert(0, date.today().strftime("%d.%m.%Y"))   # heute ist schon eingetragen
         self.source_entry = self.make_field(money, "Quelle", "z.B. Taschengeld")
         self.money_note_entry = self.make_field(money, "Notiz (optional)", "z.B. weekly")
 
@@ -628,7 +661,7 @@ class WishlistApp(ctk.CTk):
         ctk.CTkButton(money, text="Eintragen", command=self.on_add_money, height=40,
                       image=make_icon("plus"), compound="left").pack(fill="x", padx=10, pady=(10, 10))
 
-        for entry in (self.amount_entry, self.source_entry, self.money_note_entry):
+        for entry in (self.amount_entry, self.money_date_entry, self.source_entry, self.money_note_entry):
             entry.bind("<Return>", lambda event: self.on_add_money())
 
         ctk.CTkLabel(money, text="Wiederkehrend: Einnahmen und Abos",
@@ -738,20 +771,26 @@ class WishlistApp(ctk.CTk):
 
     def done(self, before, message):
         """Nach jeder erfolgreichen Aktion: merken, speichern, neu anzeigen, Meldung zeigen."""
-        self.undo_snapshot = before
+        self.undo_stack.append(before)
+        del self.undo_stack[:-20]    # nur die letzten 20 Schritte behalten
         self.save_all()
         self.refresh()
         self.show_toast(message, ok=True, undo=True)
 
     def on_undo(self):
-        """Macht die letzte Aktion rückgängig."""
-        if self.undo_snapshot is None:
+        """Macht die letzte Aktion rückgängig – mehrmals hintereinander geht auch."""
+        if not self.undo_stack:
+            self.show_toast("Nichts mehr rückgängig zu machen", ok=False)
             return
-        self.items, self.savings, self.recurring = self.undo_snapshot
-        self.undo_snapshot = None
+        self.items, self.savings, self.recurring = self.undo_stack.pop()
         self.save_all()
         self.refresh()
-        self.show_toast("Rückgängig gemacht", ok=True)
+        left = len(self.undo_stack)
+        if left:
+            self.show_toast(f"Rückgängig gemacht · noch {plural(left, 'Schritt', 'Schritte')} möglich",
+                            ok=True, undo=True)
+        else:
+            self.show_toast("Rückgängig gemacht", ok=True)
 
     def show_toast(self, message, ok=True, undo=False):
         """Zeigt unten eine Meldung, die nach 6 Sekunden von selbst verschwindet."""
@@ -785,7 +824,7 @@ class WishlistApp(ctk.CTk):
         """Tastenkürzel fürs ganze Fenster."""
         shortcuts = {
             "n": self.key_new, "f": self.key_search, "k": self.on_buy, "r": self.key_reserve,
-            "b": self.toggle_view, "l": self.toggle_theme, "z": self.on_undo,
+            "b": self.toggle_view, "l": self.toggle_theme, "z": self.on_undo, "h": self.toggle_hidden,
         }
         for letter, function in shortcuts.items():
             for key in (f"<Control-{letter}>", f"<Control-{letter.upper()}>"):
@@ -863,12 +902,12 @@ class WishlistApp(ctk.CTk):
         still_open = open_total(self.items)
         gap = missing(self.items, self.savings)
 
-        self.balance_label.configure(text=f"{chf(money)} CHF")
-        self.open_label.configure(text=f"{chf(still_open)} CHF")
+        self.balance_label.configure(text=f"{show_chf(money)} CHF")
+        self.open_label.configure(text=f"{show_chf(still_open)} CHF")
 
         reserved = reserved_total(self.items)
         if reserved > 0:
-            self.balance_caption.configure(text=f"davon {chf(reserved)} zurückgelegt · {chf(money - reserved)} frei")
+            self.balance_caption.configure(text=f"davon {show_chf(reserved)} zurückgelegt · {show_chf(money - reserved)} frei")
         else:
             self.balance_caption.configure(text="nichts zurückgelegt")
 
@@ -877,7 +916,7 @@ class WishlistApp(ctk.CTk):
         parts = []
         gifts = sum(item.remaining() for item in open_items if is_gift(item))
         if gifts:
-            parts.append(f"davon Geschenke: {chf(gifts)}")
+            parts.append(f"davon Geschenke: {show_chf(gifts)}")
         estimated = sum(1 for item in open_items if item.estimated)
         if estimated:
             parts.append(f"{plural(estimated, 'Preis', 'Preise')} geschätzt")
@@ -885,10 +924,10 @@ class WishlistApp(ctk.CTk):
 
         if gap > 0:
             self.missing_title.configure(text="Fehlt noch")
-            self.missing_label.configure(text=f"{chf(gap)} CHF", text_color=ORANGE)
+            self.missing_label.configure(text=f"{show_chf(gap)} CHF", text_color=ORANGE)
         else:
             self.missing_title.configure(text="Bleibt übrig")
-            self.missing_label.configure(text=f"{chf(-gap)} CHF", text_color=GREEN)
+            self.missing_label.configure(text=f"{show_chf(-gap)} CHF", text_color=GREEN)
 
         if still_open == 0:   # keine offenen Wünsche -> kein "100 % gespart" anzeigen
             self.progress.set(0)
@@ -944,6 +983,8 @@ class WishlistApp(ctk.CTk):
         rows = []
         for item in self.visible_items():
             status = item_status(item, self.savings, self.items)
+            if HIDDEN["on"] and status.startswith("fehlt"):
+                status = "fehlt ••••"
             if item.bought:
                 kind, status = "bought", "✓ gekauft"
             elif status.startswith("✓"):
@@ -956,12 +997,12 @@ class WishlistApp(ctk.CTk):
             if not item.bought and item.paid > 0:
                 share = min(1.0, item.paid / item.price) if item.price > 0 else 0
                 bars.append(("paid", share,
-                             f"Bezahlt: {chf(item.paid)} von {chf(item.price)}"))
+                             f"Bezahlt: {show_chf(item.paid)} von {show_chf(item.price)}"))
             if not item.bought and item.reserved > 0:
                 rest = item.remaining()
                 share = min(1.0, item.reserved / rest) if rest > 0 else 0
                 bars.append(("saved", share,
-                             f"Zurückgelegt: {chf(item.reserved)} von {chf(rest)}"))
+                             f"Zurückgelegt: {show_chf(item.reserved)} von {show_chf(rest)}"))
 
             note = item.note
             if item.bought and bought_text(item):
@@ -976,7 +1017,7 @@ class WishlistApp(ctk.CTk):
                 "category": item.category,
                 "note": note,
                 "bars": bars,
-                "price": price_text(item),
+                "price": ("ca. " if item.estimated else "") + show_chf(item.price),
                 "status": status,
                 "status_kind": kind,
                 "bought": item.bought,
@@ -1021,7 +1062,7 @@ class WishlistApp(ctk.CTk):
 
         if too_expensive:
             self.selection_hint.configure(
-                text=f"⚠ Ausgewählt: {item.name}  ·  Zu wenig Geld – es fehlen noch {chf(item.remaining() - money)} CHF")
+                text=f"⚠ Ausgewählt: {item.name}  ·  Zu wenig Geld – es fehlen noch {show_chf(item.remaining() - money)} CHF")
         elif item:
             self.selection_hint.configure(text=f"Ausgewählt: {item.name}  ·  Doppelklick zum Bearbeiten")
         else:
@@ -1048,10 +1089,10 @@ class WishlistApp(ctk.CTk):
         free = free_money(self.items, self.savings)
         still_needed = round(item.remaining() - item.reserved, 2)
         self.money_title.configure(text=f"Geld für {item.name}")
-        info = f"zurückgelegt: {chf(item.reserved)}"
+        info = f"zurückgelegt: {show_chf(item.reserved)}"
         if item.paid > 0:
-            info += f" · bezahlt: {chf(item.paid)}"
-        self.money_info.configure(text=info + f" · frei: {chf(free)}")
+            info += f" · bezahlt: {show_chf(item.paid)}"
+        self.money_info.configure(text=info + f" · frei: {show_chf(free)}")
         for amount, button in self.quick_buttons:
             ok = amount <= free + 0.001 and amount <= still_needed + 0.001
             set_enabled(button, ok)
@@ -1075,7 +1116,7 @@ class WishlistApp(ctk.CTk):
         monthly, yearly = subscription_costs(self.recurring)
         if monthly:
             self.subscription_label.configure(
-                text=f"Deine Abos kosten {chf(monthly)} CHF pro Monat = {chf(yearly)} CHF pro Jahr")
+                text=f"Deine Abos kosten {show_chf(monthly)} CHF pro Monat = {show_chf(yearly)} CHF pro Jahr")
         else:
             self.subscription_label.configure(text="")
         if not self.recurring:
@@ -1087,9 +1128,9 @@ class WishlistApp(ctk.CTk):
             row = ctk.CTkFrame(self.recurring_box, fg_color=ROW_ODD)
             row.pack(fill="x", pady=2)
             if entry.amount > 0:
-                text, color = f"↑ +{chf(entry.amount)}", GREEN
+                text, color = f"↑ +{show_chf(entry.amount)}", GREEN
             else:
-                text, color = f"↓ {chf(entry.amount)}", ORANGE
+                text, color = f"↓ {show_chf(entry.amount)}", ORANGE
             ctk.CTkLabel(row, text=text, text_color=color,
                          font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(10, 6))
             ctk.CTkLabel(row, text=recurring_text(entry), font=ctk.CTkFont(size=13), wraplength=200,
@@ -1120,6 +1161,39 @@ class WishlistApp(ctk.CTk):
         self.sort_key = key
         self.update_table()
         self.update_buttons()
+
+    def show_item_menu(self, event):
+        """Rechtsklick auf einen Wunsch: kleines Menü mit den wichtigsten Aktionen."""
+        item = self.selected_item()
+        if item is None:
+            return
+        scale = ctk.ScalingTracker.get_widget_scaling(self)
+        menu = tk.Menu(self, tearoff=0, font=("Segoe UI", -int(14 * scale)), bg=now(PANEL), fg=now(TEXT),
+                       activebackground=BLUE, activeforeground="#ffffff", disabledforeground=now(GREY_TEXT),
+                       borderwidth=1)
+        if item.bought:
+            menu.add_command(label="↩  Kauf rückgängig machen", command=self.on_buy)
+        else:
+            can_buy = item.estimated or item.remaining() <= available_for(item, self.items, self.savings)
+            menu.add_command(label="✓  Als gekauft markieren", command=self.on_buy,
+                             state="normal" if can_buy else "disabled")
+        menu.add_command(label="✎  Bearbeiten …", command=self.on_edit)
+        if not item.bought:
+            menu.add_command(label="     Geld zurücklegen …", command=lambda: self.focus_money_field(self.reserve_entry))
+            menu.add_command(label="     Teil bezahlen …", command=lambda: self.focus_money_field(self.pay_entry))
+        if item.link:
+            menu.add_command(label="↗  Produkt im Browser öffnen", command=lambda: self.open_link(str(item.id)))
+        menu.add_separator()
+        menu.add_command(label="✕  Löschen", command=self.on_delete, foreground=now(RED_TEXT))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def focus_money_field(self, entry):
+        """Cursor ins Feld im grünen Kasten setzen (aus dem Rechtsklick-Menü)."""
+        self.update_idletasks()
+        entry.focus()
 
     def open_link(self, iid):
         """Öffnet den Link eines Wunsches im Browser."""
@@ -1180,7 +1254,7 @@ class WishlistApp(ctk.CTk):
         before = self.snapshot()
         if mark_bought(self.items, self.savings, item_id, real_price):
             item = self.find_item(item_id)
-            self.done(before, f"{item.name} gekauft (−{chf(item.price)} CHF)")
+            self.done(before, f"{item.name} gekauft (−{show_chf(item.price)} CHF)")
 
     def save_all(self):
         save_items(self.items_file, self.items)
@@ -1192,7 +1266,7 @@ class WishlistApp(ctk.CTk):
         self.items = load_items(self.items_file)
         self.savings = load_savings(self.savings_file)
         self.recurring = load_recurring(self.recurring_file)
-        self.undo_snapshot = None
+        self.undo_stack = []
         self.table.selection_remove()
         self.refresh()
 
@@ -1250,15 +1324,15 @@ class WishlistApp(ctk.CTk):
         for row in budget_status(self.savings, self.budgets):
             if row["category"] == category:
                 if row["state"] == "over":
-                    return f" · ⚠ Budget {category} überzogen um {chf(-row['left'])} CHF"
+                    return f" · ⚠ Budget {category} überzogen um {show_chf(-row['left'])} CHF"
                 if row["state"] == "warn":
-                    return f" · ⚠ Budget {category}: nur noch {chf(row['left'])} CHF"
+                    return f" · ⚠ Budget {category}: nur noch {show_chf(row['left'])} CHF"
         return ""
 
     def on_add_money(self):
         fields = {"Betrag": self.amount_entry, "So viel Geld": self.amount_entry, "Wiederholen": self.amount_entry,
-                  "Quelle": self.source_entry}
-        for entry in (self.amount_entry, self.source_entry):
+                  "Quelle": self.source_entry, "Datum": self.money_date_entry}
+        for entry in (self.amount_entry, self.source_entry, self.money_date_entry):
             self.clear_field_error(entry)
         every = REPEAT[self.repeat_switch.get()]
         before = self.snapshot()
@@ -1270,22 +1344,28 @@ class WishlistApp(ctk.CTk):
             if self.money_type.get() == "Ausgabe":
                 amount = -amount
                 category = category or "Sonstiges"
+            day = parse_day(self.money_date_entry.get())
             add_saving(self.savings, amount, self.source_entry.get(), self.money_note_entry.get(),
-                       reserved=reserved_total(self.items), category=category)
+                       reserved=reserved_total(self.items), category=category, day=day)
             if every:
                 add_recurring(self.recurring, amount, self.source_entry.get(), every, self.money_note_entry.get(),
-                              category=category)
+                              start=day, category=category)
         except ValueError as error:
             self.show_error_at(str(error), fields)
             return
 
         for entry in (self.amount_entry, self.source_entry, self.money_note_entry):
             clear_entry(entry)
+        if day != date.today():   # Datum wieder auf heute stellen
+            clear_entry(self.money_date_entry)
+            self.money_date_entry.insert(0, date.today().strftime("%d.%m.%Y"))
         self.repeat_switch.set("Einmal")
         self.on_repeat("Einmal")
         self.focus()
         sign = "+" if amount > 0 else ""
-        message = f"{sign}{chf(amount)} CHF eingetragen"
+        message = f"{sign}{show_chf(amount)} CHF eingetragen"
+        if day != date.today():
+            message += f" (am {day.strftime('%d.%m.%Y')})"
         if every:
             message += f" · ab jetzt {EVERY[every]}"
         self.remember_category(category)
@@ -1313,7 +1393,7 @@ class WishlistApp(ctk.CTk):
             return
         clear_entry(self.reserve_entry)
         self.money_error("")
-        self.done(before, f"Zurückgelegt für {item.name}: jetzt {chf(total)} CHF")
+        self.done(before, f"Zurückgelegt für {item.name}: jetzt {show_chf(total)} CHF")
         self.table.selection_set(str(item.id))
 
     def on_release(self):
@@ -1323,7 +1403,7 @@ class WishlistApp(ctk.CTk):
             return
         before = self.snapshot()
         amount = release(self.items, item.id)
-        self.done(before, f"{chf(amount)} CHF von {item.name} wieder frei")
+        self.done(before, f"{show_chf(amount)} CHF von {item.name} wieder frei")
         self.table.selection_set(str(item.id))
 
     def on_pay(self):
@@ -1343,7 +1423,7 @@ class WishlistApp(ctk.CTk):
         clear_entry(self.pay_note_entry)
         self.money_error("")
         what = f" ({note.strip()})" if note.strip() else ""
-        self.done(before, f"−{chf(amount)} CHF für {item.name}{what} bezahlt · insgesamt bezahlt: {chf(item.paid)}")
+        self.done(before, f"−{show_chf(amount)} CHF für {item.name}{what} bezahlt · insgesamt bezahlt: {show_chf(item.paid)}")
         self.table.selection_set(str(item.id))
 
     def on_finish(self):
@@ -1353,7 +1433,7 @@ class WishlistApp(ctk.CTk):
             return
         before = self.snapshot()
         freed = finish_item(self.items, item.id)
-        self.done(before, f"{item.name} erledigt (bezahlt: {chf(item.price)}) · {chf(freed)} CHF wieder frei")
+        self.done(before, f"{item.name} erledigt (bezahlt: {show_chf(item.price)}) · {show_chf(freed)} CHF wieder frei")
 
     def update_budget(self):
         """Tab "Kategorien" neu anzeigen: pro-Tag-Betrag und alle Kategorien mit ihrem Budget."""
@@ -1369,7 +1449,7 @@ class WishlistApp(ctk.CTk):
         self.budget_head.configure(text=f"{month_name(today)} · noch {plural(days_left_in_month(today), 'Tag', 'Tage')}")
         rows = {row["category"]: row for row in budget_status(self.savings, self.budgets)}
         if rows:
-            self.budget_day.configure(text=f"{chf(daily_allowance(self.savings, self.budgets))} CHF pro Tag")
+            self.budget_day.configure(text=f"{show_chf(daily_allowance(self.savings, self.budgets))} CHF pro Tag")
             self.budget_day_caption.configure(text="kannst du bis Ende Monat noch ausgeben (alle Budgets zusammen)")
         else:
             self.budget_day.configure(text="Noch kein Budget")
@@ -1393,18 +1473,18 @@ class WishlistApp(ctk.CTk):
             if row is None:
                 ctk.CTkLabel(top, text="kein Budget", text_color=GREY_TEXT).pack(side="right", padx=6)
                 continue
-            ctk.CTkLabel(top, text=f"{chf(row['spent'])} von {chf(row['budget'])}").pack(side="right", padx=6)
+            ctk.CTkLabel(top, text=f"{show_chf(row['spent'])} von {show_chf(row['budget'])}").pack(side="right", padx=6)
             color = {"ok": BUDGET_OK, "warn": BUDGET_WARN, "over": BUDGET_OVER}[row["state"]]
             bar = ctk.CTkProgressBar(box, height=10, progress_color=color)
             bar.set(min(1.0, row["share"]))
             bar.pack(fill="x", padx=10, pady=(4, 0))
             # Symbol + Text, nicht nur die Farbe des Balkens
             if row["state"] == "over":
-                text, text_color = f"! überzogen um {chf(-row['left'])} CHF", RED_TEXT
+                text, text_color = f"! überzogen um {show_chf(-row['left'])} CHF", RED_TEXT
             elif row["state"] == "warn":
-                text, text_color = f"⚠ fast aufgebraucht · noch {chf(row['left'])} CHF", ORANGE
+                text, text_color = f"⚠ fast aufgebraucht · noch {show_chf(row['left'])} CHF", ORANGE
             else:
-                text, text_color = f"✓ noch {chf(row['left'])} CHF · {chf(row['per_day'])} pro Tag", GREEN
+                text, text_color = f"✓ noch {show_chf(row['left'])} CHF · {show_chf(row['per_day'])} pro Tag", GREEN
             ctk.CTkLabel(box, text=text, text_color=text_color, anchor="w",
                          font=ctk.CTkFont(size=13, weight="bold")).pack(fill="x", padx=10, pady=(2, 6))
 
@@ -1440,7 +1520,7 @@ class WishlistApp(ctk.CTk):
         clear_entry(self.budget_entry)
         self.update_budget()
         if category in self.budgets:
-            self.show_toast(f"Budget {category}: {chf(self.budgets[category])} CHF pro Monat")
+            self.show_toast(f"Budget {category}: {show_chf(self.budgets[category])} CHF pro Monat")
         else:
             self.show_toast(f"Budget {category} gelöscht")
 
@@ -1451,6 +1531,36 @@ class WishlistApp(ctk.CTk):
         self.remember_category(category.strip())
         self.done(before, f"Kategorie geändert: {category.strip()}")
 
+    def edit_entry(self, index, day, amount, source, note, category):
+        """Kassenbuch-Eintrag ändern (vom Bearbeiten-Fenster). Gibt die neue Stelle zurück."""
+        before = self.snapshot()
+        new_index = edit_saving(self.items, self.savings, index, day, amount, source, note, category)
+        self.remember_category(category.strip())
+        self.done(before, "Eintrag geändert")
+        return new_index
+
+    def on_export(self):
+        """Die angezeigten Kassenbuch-Einträge (und alle Wünsche) als Excel- oder CSV-Datei speichern."""
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Exportieren", defaultextension=".xlsx",
+            initialfile=f"Wishlist_{date.today().strftime('%Y-%m-%d')}.xlsx",
+            filetypes=[("Excel-Datei", "*.xlsx"), ("CSV-Datei (für Excel)", "*.csv")])
+        if not path:
+            return   # Abbrechen gedrückt
+        shown = [saving for index, saving in self.ledger_view.shown]
+        try:
+            if path.lower().endswith(".csv"):
+                export_csv(path, shown)
+            else:
+                export_xlsx(path, shown, self.items)
+        except PermissionError:
+            self.show_toast("Speichern ging nicht – ist die Datei vielleicht in Excel offen?", ok=False)
+            return
+        except ImportError:
+            self.show_toast("Für Excel fehlt das Paket openpyxl: pip install openpyxl", ok=False)
+            return
+        self.show_toast(f"Exportiert: {Path(path).name} ({plural(len(shown), 'Eintrag', 'Einträge')})")
+
     def delete_entry(self, index):
         """Löscht einen Kassenbuch-Eintrag. Wirft ValueError, wenn das nicht geht."""
         before = self.snapshot()
@@ -1458,7 +1568,7 @@ class WishlistApp(ctk.CTk):
         changed = delete_saving(self.items, self.savings, index)
         sign = "+" if saving.amount > 0 else ""
         what = {"bought": "Kauf", "paid": "Teilzahlung"}.get(saving.source, saving.source)
-        message = f"Eintrag {sign}{chf(saving.amount)} CHF ({what}) gelöscht"
+        message = f"Eintrag {sign}{show_chf(saving.amount)} CHF ({what}) gelöscht"
         if changed:
             message += f" · {changed}"
         self.done(before, message)
@@ -1490,6 +1600,9 @@ class LedgerView(ctk.CTkFrame):
                                                    command=self.on_chart_mode)
         self.chart_switch.set(self.chart_mode)
         self.chart_switch.pack(side="right")
+        ctk.CTkButton(top, text="Exportieren …", height=30, width=120, command=app.on_export,
+                      fg_color="transparent", border_width=1, border_color=BORDER, text_color=TEXT,
+                      hover_color=HOVER).pack(side="right", padx=10)
 
         # --- Diagramm (normales tk.Canvas: darauf kann man Rechtecke, Linien und Text zeichnen) ---
         self.chart = tk.Canvas(self, height=int(170 * scale), highlightthickness=0)
@@ -1524,6 +1637,10 @@ class LedgerView(ctk.CTkFrame):
             text_color=RED_TEXT, hover_color=RED_HOVER,
         )
         self.delete_button.pack(side="left")
+        self.edit_button = ctk.CTkButton(bottom, text="Bearbeiten …", height=40, width=120, command=self.on_edit,
+                                         fg_color="transparent", border_width=1, border_color=BORDER,
+                                         text_color=TEXT, hover_color=HOVER)
+        self.edit_button.pack(side="left", padx=(8, 0))
         # Kategorie eines Eintrags nachträglich setzen (rechts in der unteren Leiste)
         self.set_button = ctk.CTkButton(bottom, text="Kategorie setzen", height=40, width=140,
                                         command=self.on_set_category)
@@ -1547,6 +1664,8 @@ class LedgerView(ctk.CTkFrame):
         scrollbar.pack(side="right", fill="y")
         self.entries.pack(side="left", fill="both", expand=True)
         self.entries.bind("<<TreeviewSelect>>", lambda event: self.update_button())
+        self.entries.bind("<Double-Button-1>", lambda event: self.on_edit())
+        self.shown = []   # die gerade angezeigten Einträge (für den Export)
         self.apply_theme()
 
     def apply_theme(self):
@@ -1602,7 +1721,8 @@ class LedgerView(ctk.CTkFrame):
                     y = height - bottom - bar_height
                     canvas.create_rectangle(x, y, x + bar, height - bottom, fill=now(color), width=0)
                     if value > 0:
-                        canvas.create_text(x + bar / 2, y - 2, text=sign + f"{value:,.0f}".replace(",", "'"),
+                        label = "•••" if HIDDEN["on"] else sign + f"{value:,.0f}".replace(",", "'")
+                        canvas.create_text(x + bar / 2, y - 2, text=label,
                                            anchor="s", fill=now(TEXT), font=small)
                 canvas.create_text(middle, height - bottom + 4, text=m["label"], anchor="n",
                                    fill=now(GREY_TEXT), font=normal)
@@ -1616,7 +1736,7 @@ class LedgerView(ctk.CTkFrame):
                 points.append((x, y))
                 canvas.create_text(x, height - bottom + 4, text=m["label"], anchor="n",
                                    fill=now(GREY_TEXT), font=normal)
-                canvas.create_text(x, y - 6, text=chf(m["balance"]), anchor="s", fill=now(TEXT), font=small)
+                canvas.create_text(x, y - 6, text=show_chf(m["balance"]), anchor="s", fill=now(TEXT), font=small)
             canvas.create_line(*[value for point in points for value in point], fill=now(LINK),
                                width=max(2, int(3 * scale)))
             r = 4 * scale
@@ -1668,13 +1788,13 @@ class LedgerView(ctk.CTkFrame):
             weight = "bold" if selected else "normal"
             canvas.create_text(legend_x + 20 * scale, y, text=name, anchor="w", fill=now(TEXT),
                                font=("Segoe UI", -int(13 * scale), weight), tags=(tag,))
-            canvas.create_text(legend_x + 190 * scale, y, text=f"{chf(amount)}  ({amount / total * 100:.0f} %)",
+            canvas.create_text(legend_x + 190 * scale, y, text=f"{show_chf(amount)}  ({amount / total * 100:.0f} %)",
                                anchor="w", fill=now(TEXT), font=("Segoe UI", -int(13 * scale), weight), tags=(tag,))
             canvas.tag_bind(tag, "<Button-1>", lambda event, n=name: self.set_category(n))
         # Loch in der Mitte (Donut) mit der Summe
         inner = radius * 0.55
         canvas.create_oval(cx - inner, cy - inner, cx + inner, cy + inner, fill=background, width=0)
-        canvas.create_text(cx, cy, text=f"{chf(total)}\nCHF", fill=now(TEXT), justify="center",
+        canvas.create_text(cx, cy, text=f"{show_chf(total)}\nCHF", fill=now(TEXT), justify="center",
                            font=("Segoe UI", -int(13 * scale), "bold"))
         canvas.create_text(legend_x, height - 4, text="Klick auf eine Kategorie = nur diese Einträge zeigen",
                            anchor="sw", fill=now(GREY_TEXT), font=small)
@@ -1720,6 +1840,7 @@ class LedgerView(ctk.CTkFrame):
 
     def fill_table(self):
         shown = filter_savings(self.app.savings, self.kind, self.month, self.search_entry.get(), self.category)
+        self.shown = shown
         self.entries.delete(*self.entries.get_children())
         # iid = Stelle in der Liste app.savings – so wissen wir beim Löschen, welcher Eintrag gemeint ist
         for number, (index, saving) in enumerate(reversed(shown)):
@@ -1735,14 +1856,14 @@ class LedgerView(ctk.CTkFrame):
             self.entries.insert("", "end", iid=str(index), tags=tags, values=(
                 saving.date.strftime("%d.%m.%Y"), kind, category_of(saving) if saving.amount < 0 else "",
                 source, saving.note,
-                sign + chf(saving.amount) + "  "))   # 2 Leerzeichen Abstand zum Rand
+                sign + show_chf(saving.amount) + "  "))   # 2 Leerzeichen Abstand zum Rand
 
         income = sum(s.amount for i, s in shown if s.amount > 0)
         expense = sum(s.amount for i, s in shown if s.amount < 0)
         total = income + expense
         count = plural(len(shown), "Eintrag", "Einträge")
-        self.summary.configure(text=f"{count} · Einnahmen +{chf(income)} · Ausgaben {chf(expense)} · "
-                                    f"Saldo {'+' if total >= 0 else ''}{chf(total)}   (↻ = automatisch eingetragen)")
+        self.summary.configure(text=f"{count} · Einnahmen +{show_chf(income)} · Ausgaben {show_chf(expense)} · "
+                                    f"Saldo {'+' if total >= 0 else ''}{show_chf(total)}   (↻ = automatisch eingetragen)")
         self.update_button()
 
     def selected_index(self):
@@ -1753,6 +1874,7 @@ class LedgerView(ctk.CTkFrame):
         index = self.selected_index()
         set_enabled(self.delete_button, index is not None)
         set_enabled(self.set_button, index is not None)
+        set_enabled(self.edit_button, index is not None)
         if index is not None:   # die jetzige Kategorie des Eintrags vorschlagen
             self.set_combo.set(category_of(self.app.savings[index]))
         if index is None:
@@ -1765,6 +1887,18 @@ class LedgerView(ctk.CTkFrame):
                                 text_color=GREY_TEXT)
         else:
             self.hint.configure(text="Entf = löschen  ·  Strg+Z = rückgängig", text_color=GREY_TEXT)
+
+    def on_edit(self):
+        """Doppelklick oder "Bearbeiten …": Fenster zum Ändern des Eintrags."""
+        index = self.selected_index()
+        if index is not None:
+            EntryDialog(self.app, index)
+
+    def select_index(self, index):
+        """Eintrag in der Tabelle auswählen und sichtbar machen (z.B. nach dem Bearbeiten)."""
+        if self.entries.exists(str(index)):
+            self.entries.selection_set(str(index))
+            self.entries.see(str(index))
 
     def on_set_category(self):
         index = self.selected_index()
@@ -1830,9 +1964,9 @@ class BuyDialog(Dialog):
         self.item_id = item.id
 
         self.info(f"Wie viel hat {item.name} wirklich gekostet?", bold=True)
-        extra = f"\nSchon in Teilen bezahlt: {chf(item.paid)} CHF" if item.paid > 0 else ""
+        extra = f"\nSchon in Teilen bezahlt: {show_chf(item.paid)} CHF" if item.paid > 0 else ""
         self.info(f"Geschätzt war: {price_text(item)} CHF{extra}\n"
-                  f"Dafür bereit: {chf(available_for(item, app.items, app.savings))} CHF\n"
+                  f"Dafür bereit: {show_chf(available_for(item, app.items, app.savings))} CHF\n"
                   "Der echte Preis kommt ins Kassenbuch.")
 
         self.price_entry = app.make_field(self, "Echter Preis (CHF)", "")
@@ -1929,6 +2063,70 @@ class BackupDialog(Dialog):
         self.app.update_header()
         self.app.show_toast(f"Backup vom {self.choice.get()} wiederhergestellt", ok=True)
         self.destroy()
+
+
+class EntryDialog(Dialog):
+    """Fenster zum Bearbeiten eines Kassenbuch-Eintrags."""
+
+    def __init__(self, app, index):
+        super().__init__(app, "Eintrag bearbeiten", "400x640")
+        self.index = index
+        saving = app.savings[index]
+        # Käufe und Teilzahlungen gehören zu einem Wunsch: Betrag und Quelle bleiben fest
+        self.linked = saving.source in ("bought", "paid")
+
+        self.date_entry = app.make_field(self, "Datum", "TT.MM.JJJJ")
+        self.date_entry.insert(0, saving.date.strftime("%d.%m.%Y"))
+        ctk.CTkLabel(self, text="Art", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
+        self.type_switch = ctk.CTkSegmentedButton(self, values=["Einnahme", "Ausgabe"])
+        self.type_switch.set("Einnahme" if saving.amount > 0 else "Ausgabe")
+        self.type_switch.pack(fill="x", padx=10)
+        self.amount_entry = app.make_field(self, "Betrag (CHF)", "")
+        self.amount_entry.insert(0, f"{abs(saving.amount):.2f}")
+        self.source_entry = app.make_field(self, "Quelle", "")
+        self.source_entry.insert(0, {"bought": "Kauf", "paid": "Teilzahlung"}.get(saving.source, saving.source))
+        self.note_entry = app.make_field(self, "Notiz (optional)", "")
+        self.note_entry.insert(0, saving.note)
+        ctk.CTkLabel(self, text="Kategorie", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
+        self.category_combo = ctk.CTkComboBox(self, values=app.categories, height=36)
+        self.category_combo.set(category_of(saving))
+        self.category_combo.pack(fill="x", padx=10)
+
+        if self.linked:
+            for widget in (self.type_switch, self.amount_entry, self.source_entry):
+                widget.configure(state="disabled")
+            ctk.CTkLabel(self, text="Das ist ein Kauf/eine Teilzahlung eines Wunsches: Betrag und Quelle "
+                                    "bleiben so. Ändern kannst du Datum, Notiz und Kategorie.",
+                         text_color=GREY_TEXT, wraplength=370, justify="left", anchor="w",
+                         font=ctk.CTkFont(size=13)).pack(fill="x", padx=10, pady=(10, 0))
+
+        self.add_buttons("Speichern", self.on_save)
+        for entry in (self.date_entry, self.amount_entry, self.source_entry, self.note_entry):
+            entry.bind("<Return>", lambda event: self.on_save())
+
+    def on_save(self):
+        fields = {"Datum": self.date_entry, "Betrag": self.amount_entry, "Quelle": self.source_entry}
+        for entry in fields.values():
+            self.app.clear_field_error(entry)
+        try:
+            amount = 0.0
+            if not self.linked:
+                amount = to_number(self.amount_entry.get(), "Betrag")
+                if amount <= 0:
+                    raise ValueError("Betrag muss grösser als 0 sein.")
+                if self.type_switch.get() == "Ausgabe":
+                    amount = -amount
+            new_index = self.app.edit_entry(self.index, self.date_entry.get(), amount, self.source_entry.get(),
+                                            self.note_entry.get(), self.category_combo.get())
+        except ValueError as error:
+            for start, entry in fields.items():
+                if str(error).startswith(start):
+                    self.app.show_field_error(entry, str(error))
+                    return
+            self.app.show_field_error(self.amount_entry, str(error))
+            return
+        self.destroy()
+        self.app.ledger_view.select_index(new_index)
 
 
 class EditDialog(Dialog):

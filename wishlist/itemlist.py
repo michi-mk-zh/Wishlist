@@ -28,12 +28,13 @@ COLUMNS = [
 class ItemList(ctk.CTkFrame):
     """Liste mit Kopfzeile (Klick = sortieren) und einer Zeile pro Wunsch."""
 
-    def __init__(self, parent, on_sort, on_select, on_double, on_link, gift_icon, link_icon):
+    def __init__(self, parent, on_sort, on_select, on_double, on_link, gift_icon, link_icon, on_menu=None):
         super().__init__(parent, fg_color="transparent")
         self.on_sort = on_sort          # wird mit "priority", "name" oder "price" aufgerufen
         self.on_select = on_select      # wird nach jeder Auswahl-Änderung aufgerufen
         self.on_double = on_double      # Doppelklick auf eine Zeile
         self.on_link = on_link          # Klick auf "Produkt ↗" (bekommt die iid)
+        self.on_menu = on_menu          # Rechtsklick auf eine Zeile (bekommt das Ereignis)
         self.gift_icon = gift_icon
         self.link_icon = link_icon
         self.rows = {}                  # iid -> Zeilen-Frame
@@ -165,6 +166,7 @@ class ItemList(ctk.CTkFrame):
         # Klick irgendwo in der Zeile = auswählen, Doppelklick = bearbeiten
         self.bind_all_children(row, "<Button-1>", lambda event, iid=data["iid"]: self.selection_set(iid))
         self.bind_all_children(row, "<Double-Button-1>", lambda event, iid=data["iid"]: self.double(iid))
+        self.bind_all_children(row, "<Button-3>", lambda event, iid=data["iid"]: self.right_click(iid, event))
         if link is not None:   # Klick auf "Produkt" öffnet zusätzlich den Link im Browser
             self.bind_all_children(link, "<Button-1>", lambda event, iid=data["iid"]: self.on_link(iid))
         return row
@@ -182,6 +184,12 @@ class ItemList(ctk.CTkFrame):
         # Ohne sie würde ein Klick auf eine leere Stelle der Zeile nichts machen.
         for child in tk.Misc.winfo_children(widget):
             self.bind_all_children(child, sequence, function)
+
+    def right_click(self, iid, event):
+        """Rechtsklick: Zeile auswählen und das Menü öffnen."""
+        self.selection_set(iid)
+        if self.on_menu is not None:
+            self.on_menu(event)
 
     def double(self, iid):
         self.selection_set(iid)

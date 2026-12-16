@@ -28,12 +28,16 @@ Ich habe sie als Lernprojekt in Python gebaut.
 ### Kassenbuch
 - **Diagramm:** Einnahmen und Ausgaben der letzten 6 Monate als Balken, der Kontostand als Linie oder ein Kreisdiagramm „Wohin geht mein Geld?“ (Klick auf eine Kategorie zeigt die Einträge dazu)
 - **Filter und Suche:** Einnahmen / Ausgaben, nach Monat, nach Kategorie, Suchfeld (z.B. „Papa“), mit Summe der angezeigten Einträge
-- **Eintrag löschen** (Käufe nimmt man mit „Kauf rückgängig machen“ zurück)
+- **Einträge bearbeiten** (Doppelklick: Datum, Betrag, Quelle, Notiz, Kategorie) und **löschen** – bei Käufen und Teilzahlungen wird der Wunsch automatisch angepasst
+- **Datum frei wählbar** beim Eintragen (z.B. das Kino von gestern nachtragen)
+- **Exportieren** als Excel-Datei (Blätter „Kassenbuch“ und „Wünsche“) oder als CSV
 
 ![Kassenbuch mit Diagramm](docs/screenshot-kassenbuch.png)
 
 ### Bedienung
-- **Rückgängig:** Nach jeder Aktion erscheint unten eine Meldung mit „Rückgängig“ (oder Strg+Z)
+- **Rückgängig:** Nach jeder Aktion erscheint unten eine Meldung mit „Rückgängig“ (oder Strg+Z) – bis zu 20 Schritte zurück
+- **Rechtsklick auf einen Wunsch:** Menü mit Kaufen, Bearbeiten, Zurücklegen, Teil bezahlen, Produkt öffnen, Löschen
+- **Beträge verstecken:** Auge-Knopf oben (oder Strg+H) ersetzt alle Beträge durch ••••
 - **Fehler direkt am Feld:** roter Rand und Text statt Popup
 - **Tastenkürzel:** Strg+N, Strg+F, Strg+K, Strg+R, Strg+B, Strg+L, Entf, ↑/↓, Enter, Esc (Knopf „Tasten“ zeigt alle)
 - **Hell und dunkel:** Knopf oben rechts, die Wahl wird gespeichert
@@ -80,8 +84,8 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-92 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
-Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter) und für das Speichern, Laden und die Backups.
+107 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten) und für Speichern, Laden, Backups und Export.
 
 ## Wishlist.exe bauen
 
@@ -103,6 +107,7 @@ Wishlist/
 │   ├── logic.py       Rechnen, Prüfen, Kaufen, Zurücklegen, Teilzahlungen, Wiederkehrendes, Filter
 │   ├── app.py         Hauptfenster, Kassenbuch und kleine Fenster (CustomTkinter)
 │   ├── itemlist.py    die Wunschliste (eigene Zeilen statt Tabelle)
+│   ├── export.py      Export als CSV und Excel
 │   ├── widgets.py     gezeichnete Symbole und Tooltips
 │   └── theme.py       alle Farben für hell und dunkel
 ├── Tests/             Tests mit pytest
@@ -124,6 +129,7 @@ So lässt sich die Logik ohne Fenster testen.
 - [Pillow](https://python-pillow.org/) für die gezeichneten Symbole
 - `csv`, `json`, `dataclasses`, `pathlib`, `datetime`, `shutil`, `webbrowser` aus der Standardbibliothek
 - [pytest](https://docs.pytest.org/) für die Tests
+- [openpyxl](https://openpyxl.readthedocs.io/) für den Excel-Export
 - [PyInstaller](https://pyinstaller.org/) für die `.exe`
 
 ## Ideen für später

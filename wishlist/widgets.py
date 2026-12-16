@@ -74,6 +74,11 @@ def _draw(name, color):
     elif name == "shield":
         draw.polygon([(32, 4), (56, 14), (52, 40), (32, 60), (12, 40), (8, 14)], outline=color, width=5)
         draw.line([(20, 32), (29, 41), (45, 23)], fill=color, width=6)
+    elif name in ("eye", "eye_off"):
+        draw.ellipse([(4, 16), (60, 48)], outline=color, width=5)                 # Auge
+        draw.ellipse([(22, 22), (42, 42)], fill=color)                            # Pupille
+        if name == "eye_off":
+            draw.line([(8, 56), (56, 8)], fill=color, width=6)                    # durchgestrichen
     else:
         raise ValueError(f"Unbekanntes Symbol: {name}")
 

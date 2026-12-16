@@ -224,9 +224,32 @@ def search_items(items, text):
             or text in item.category.lower()]
 
 
-def add_saving(savings, amount, source, note="", reserved=0.0, category=""):
-    """Trägt eine Einzahlung (positiv) oder Ausgabe (negativ) mit heutigem Datum ein.
+def parse_day(value):
+    """Datum für einen Kassenbuch-Eintrag: Pflicht und nicht in der Zukunft."""
+    day = parse_due(value)
+    if day is None:
+        raise ValueError("Datum: Bitte ein Datum eingeben, z.B. 16.12.2026.")
+    if day > date.today():
+        raise ValueError("Datum: Das liegt in der Zukunft.")
+    return day
 
+
+def insert_saving(savings, saving):
+    """Fügt einen Eintrag nach Datum sortiert ein (hinter alle Einträge vom selben Tag).
+
+    Gibt die Stelle zurück, an der er jetzt steht.
+    """
+    index = len(savings)
+    while index > 0 and savings[index - 1].date > saving.date:
+        index -= 1
+    savings.insert(index, saving)
+    return index
+
+
+def add_saving(savings, amount, source, note="", reserved=0.0, category="", day=None):
+    """Trägt eine Einzahlung (positiv) oder Ausgabe (negativ) ein.
+
+    day: Datum (date oder Text wie "14.12.2026"); leer = heute.
     reserved: so viel Geld ist für Wünsche zurückgelegt – das darf man nicht für anderes ausgeben.
     Wirft einen ValueError, wenn eine Eingabe ungültig ist oder der Kontostand negativ würde.
     """
@@ -240,10 +263,46 @@ def add_saving(savings, amount, source, note="", reserved=0.0, category=""):
         raise ValueError(f"So viel Geld ist nicht frei: Nur {chf(money - reserved)} CHF sind frei, "
                          f"{chf(reserved)} CHF sind für Wünsche zurückgelegt.")
     source = check_text(source, "Quelle")
+    if day is None or day == "":
+        day = date.today()
+    elif not isinstance(day, date):
+        day = parse_day(day)
 
     category = str(category).strip()
-    savings.append(Saving(date=date.today(), amount=amount, source=source, note=str(note).strip(),
-                          category=category))
+    insert_saving(savings, Saving(date=day, amount=amount, source=source, note=str(note).strip(),
+                                  category=category))
+
+
+def edit_saving(items, savings, index, day, amount, source, note="", category=""):
+    """Ändert einen Kassenbuch-Eintrag. Gibt seine neue Stelle zurück (er wird nach Datum einsortiert).
+
+    Käufe und Teilzahlungen gehören zu einem Wunsch: dort ändert man nur Datum, Notiz und Kategorie
+    (Betrag und Quelle bleiben, sonst würde der Wunsch nicht mehr stimmen).
+    Wirft einen ValueError bei falscher Eingabe oder wenn danach zu wenig Geld da wäre.
+    """
+    if not 0 <= index < len(savings):
+        raise ValueError("Diesen Eintrag gibt es nicht.")
+    saving = savings[index]
+    day = parse_day(day) if not isinstance(day, date) else day
+    linked = saving.source in ("bought", "paid")
+    if linked:
+        amount, source = saving.amount, saving.source
+    else:
+        amount = to_number(amount, "Betrag")
+        if amount == 0:
+            raise ValueError("Betrag darf nicht 0 sein.")
+        source = check_text(source, "Quelle")
+        money_after = round(balance(savings) - saving.amount + amount, 2)
+        if money_after < 0:
+            raise ValueError(f"Betrag: Dann wäre der Kontostand {chf(money_after)} CHF.")
+        if money_after < round(reserved_total(items), 2):
+            raise ValueError("Betrag: Dann wäre weniger Geld da, als für Wünsche zurückgelegt ist.")
+
+    savings.pop(index)
+    saving.date, saving.amount, saving.source = day, amount, source
+    saving.note = str(note).strip()
+    saving.category = str(category).strip()
+    return insert_saving(savings, saving)
 
 
 def sort_items(items):
