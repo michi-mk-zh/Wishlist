@@ -237,7 +237,7 @@ def add_saving(savings, amount, source, note="", reserved=0.0, category=""):
                          f"{chf(reserved)} CHF sind für Wünsche zurückgelegt.")
     source = check_text(source, "Quelle")
 
-    category = str(category).strip() if amount < 0 else ""   # Kategorien gibt es nur bei Ausgaben
+    category = str(category).strip()
     savings.append(Saving(date=date.today(), amount=amount, source=source, note=str(note).strip(),
                           category=category))
 
@@ -529,7 +529,7 @@ def add_recurring(recurring, amount, source, every, note="", start=None, categor
     source = check_text(source, "Quelle")
     entry = Recurring(id=max((r.id for r in recurring), default=0) + 1, amount=amount, source=source,
                       every=every, next=next_date(start or date.today(), every), note=str(note).strip(),
-                      category=str(category).strip() if amount < 0 else "")
+                      category=str(category).strip())
     recurring.append(entry)
     return entry
 
@@ -604,7 +604,7 @@ def filter_savings(savings, kind="Alle", month="", text="", category=""):
             continue
         if text and text not in saving.source.lower() and text not in saving.note.lower():
             continue
-        if category and (saving.amount >= 0 or category_of(saving) != category):
+        if category and category_of(saving) != category:
             continue
         result.append((index, saving))
     return result
@@ -646,12 +646,40 @@ WISH_CATEGORY = "Wünsche"   # Käufe und Teilzahlungen von Wünschen
 
 
 def category_of(saving):
-    """Die Kategorie einer Ausgabe. Käufe von Wünschen -> "Wünsche", ohne Kategorie -> "Sonstiges"."""
+    """Die Kategorie eines Eintrags.
+
+    Ohne eigene Kategorie: Käufe von Wünschen -> "Wünsche", andere Ausgaben -> "Sonstiges",
+    Einnahmen -> "" (keine).
+    """
     if saving.category:
         return saving.category
     if saving.source in ("bought", "paid"):
         return WISH_CATEGORY
-    return "Sonstiges"
+    return "Sonstiges" if saving.amount < 0 else ""
+
+
+def add_category(categories, name):
+    """Fügt eine eigene Kategorie hinzu. Wirft ValueError, wenn sie leer ist oder es sie schon gibt."""
+    name = check_text(name, "Kategorie")
+    if name.lower() in (c.lower() for c in categories):
+        raise ValueError(f"Kategorie: „{name}“ gibt es schon.")
+    categories.append(name)
+    return name
+
+
+def remove_category(categories, name):
+    """Entfernt eine Kategorie aus der Auswahl. Einträge, die sie schon haben, behalten sie."""
+    if name in categories:
+        categories.remove(name)
+        return True
+    return False
+
+
+def set_saving_category(savings, index, category):
+    """Ändert die Kategorie eines Kassenbuch-Eintrags."""
+    if not 0 <= index < len(savings):
+        raise ValueError("Diesen Eintrag gibt es nicht.")
+    savings[index].category = check_text(category, "Kategorie")
 
 
 def all_categories(savings, budgets=None):

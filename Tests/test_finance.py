@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 from wishlist.logic import (
+    add_category,
     add_recurring,
     add_saving,
     all_categories,
@@ -13,7 +14,9 @@ from wishlist.logic import (
     daily_allowance,
     days_left_in_month,
     filter_savings,
+    remove_category,
     set_budget,
+    set_saving_category,
     spending_by_category,
     subscription_costs,
 )
@@ -34,12 +37,33 @@ def make_month():
 
 # ---------- Kategorien ----------
 
-def test_add_saving_with_category_only_for_expenses():
+def test_add_saving_with_category():
     savings = [Saving(date(2026, 12, 1), 100.0, "Lohn")]
     add_saving(savings, -20, "Kino", category=" Ausgang ")
-    add_saving(savings, 50, "Grosi", category="Ausgang")       # Einnahme: Kategorie wird ignoriert
+    add_saving(savings, 50, "Grosi", category="Geschenk erhalten")   # Einnahmen dürfen auch eine haben
     assert savings[1].category == "Ausgang"
-    assert savings[2].category == ""
+    assert savings[2].category == "Geschenk erhalten"
+    assert spending_by_category(savings) == [("Ausgang", 20.0)]     # Diagramm: nur Ausgaben
+
+
+def test_add_and_remove_own_category():
+    categories = ["Essen", "Ausgang"]
+    add_category(categories, " Töff-Benzin ")
+    assert categories[-1] == "Töff-Benzin"
+    with pytest.raises(ValueError):
+        add_category(categories, "essen")          # gibt es schon (Gross/klein egal)
+    with pytest.raises(ValueError):
+        add_category(categories, "  ")
+    remove_category(categories, "Essen")
+    assert categories == ["Ausgang", "Töff-Benzin"]
+
+
+def test_set_saving_category_afterwards():
+    savings = make_month()
+    set_saving_category(savings, 4, "Töff")        # Handschuhe waren "Wünsche"
+    assert category_of(savings[4]) == "Töff"
+    with pytest.raises(ValueError):
+        set_saving_category(savings, 99, "Töff")
 
 
 def test_category_of_wish_purchases_and_missing():

@@ -16,8 +16,9 @@ from .logic import (
     EVERY,
     add_item,
     add_recurring,
+    DEFAULT_CATEGORIES,
+    add_category,
     add_saving,
-    all_categories,
     apply_recurring,
     available_for,
     balance,
@@ -51,10 +52,12 @@ from .logic import (
     price_text,
     recurring_text,
     release,
+    remove_category,
     reserve,
     reserved_total,
     search_items,
     set_budget,
+    set_saving_category,
     sort_items,
     spending_by_category,
     subscription_costs,
@@ -179,6 +182,8 @@ class WishlistApp(ctk.CTk):
         self.savings = load_savings(self.savings_file)
         self.recurring = load_recurring(self.recurring_file)
         self.budgets = self.settings.setdefault("budgets", {})   # z.B. {"Ausgang": 150.0}
+        # Die eigenen Kategorien (beim ersten Start die Standard-Liste) – im Tab "Kategorien" änderbar
+        self.categories = self.settings.setdefault("categories", list(DEFAULT_CATEGORIES))
 
         # Wiederkehrende Einnahmen nachtragen, die seit dem letzten Start fällig waren
         self.auto_added = apply_recurring(self.recurring, self.savings)
@@ -543,7 +548,7 @@ class WishlistApp(ctk.CTk):
         self.tabs.pack(fill="y", expand=True)
         add_tab = self.tabs.add("Wunsch hinzufügen")
         money_tab = self.tabs.add("Geld erfassen")
-        budget_tab = self.tabs.add("Budget")
+        budget_tab = self.tabs.add("Kategorien")
 
         # --- Tab 1: Wunsch hinzufügen (scrollbar, falls das Fenster niedrig ist) ---
         # feste Farbe statt "transparent", sonst haben die Beschriftungen im hellen Modus schwarze Kästen
@@ -594,13 +599,15 @@ class WishlistApp(ctk.CTk):
         self.money_type.set("Einnahme")
         self.money_type.pack(fill="x", padx=10, pady=(10, 0))
 
-        # Kategorie: nur bei Ausgaben sichtbar. CTkComboBox = Liste zum Auswählen, man darf aber auch tippen.
-        self.category_box = ctk.CTkFrame(money, fg_color="transparent")
-        ctk.CTkLabel(self.category_box, text="Kategorie (auswählen oder eigene eintippen)",
-                     text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
-        self.category_combo = ctk.CTkComboBox(self.category_box, values=all_categories([]), height=36)
-        self.category_combo.set("Sonstiges")
+        # Kategorie: CTkComboBox = Liste zum Auswählen, man darf aber auch eine neue eintippen
+        self.category_label = ctk.CTkLabel(money, text="Kategorie (optional)", text_color=GREY_TEXT)
+        self.category_label.pack(anchor="w", padx=10, pady=(8, 2))
+        self.category_combo = ctk.CTkComboBox(money, values=self.categories, height=36)
+        self.category_combo.set("")
         self.category_combo.pack(fill="x", padx=10)
+        ctk.CTkButton(money, text="Eigene Kategorien anlegen →", height=24, fg_color="transparent",
+                      text_color=LINK, hover_color=HOVER, anchor="w", font=ctk.CTkFont(size=13, underline=True),
+                      command=lambda: self.select_tab("Kategorien")).pack(anchor="w", padx=6)
 
         self.amount_entry = self.make_field(money, "Betrag (CHF)", "z.B. 20")
         self.source_entry = self.make_field(money, "Quelle", "z.B. Taschengeld")
@@ -630,7 +637,7 @@ class WishlistApp(ctk.CTk):
         self.build_budget_tab(budget_tab)
 
     def build_budget_tab(self, tab):
-        """Tab "Budget": wie viel man pro Monat für eine Kategorie ausgeben will."""
+        """Tab "Kategorien": eigene Kategorien anlegen/löschen und pro Kategorie ein Monatsbudget."""
         budget = ctk.CTkScrollableFrame(tab, fg_color=PANEL)
         budget.pack(fill="both", expand=True)
         self.budget_head = ctk.CTkLabel(budget, text="", text_color=GREY_TEXT, anchor="w")
@@ -641,19 +648,31 @@ class WishlistApp(ctk.CTk):
                                                wraplength=280, font=ctk.CTkFont(size=13))
         self.budget_day_caption.pack(fill="x", padx=10)
 
-        self.budget_list = ctk.CTkFrame(budget, fg_color="transparent")
-        self.budget_list.pack(fill="x", padx=6, pady=(8, 0))
+        # Neue Kategorie anlegen
+        ctk.CTkLabel(budget, text="Neue Kategorie", font=ctk.CTkFont(size=14, weight="bold")
+                     ).pack(anchor="w", padx=10, pady=(14, 0))
+        self.new_category_entry = self.make_field(budget, "Name", "z.B. Töff-Benzin")
+        self.new_category_entry.bind("<Return>", lambda event: self.on_add_category())
+        ctk.CTkButton(budget, text="Kategorie hinzufügen", height=36, image=make_icon("plus"), compound="left",
+                      command=self.on_add_category).pack(fill="x", padx=10, pady=(8, 0))
 
+        # Budget festlegen
         ctk.CTkLabel(budget, text="Budget festlegen (pro Monat)",
-                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=10, pady=(14, 0))
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=10, pady=(16, 0))
         ctk.CTkLabel(budget, text="Kategorie", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(6, 2))
-        self.budget_combo = ctk.CTkComboBox(budget, values=all_categories([]), height=36)
-        self.budget_combo.set("Ausgang")
+        self.budget_combo = ctk.CTkComboBox(budget, values=self.categories, height=36, state="readonly")
+        self.budget_combo.set(self.categories[0] if self.categories else "")
         self.budget_combo.pack(fill="x", padx=10)
-        self.budget_entry = self.make_field(budget, "Betrag pro Monat (CHF, 0 = löschen)", "z.B. 150")
+        self.budget_entry = self.make_field(budget, "Betrag pro Monat (CHF, 0 = kein Budget)", "z.B. 150")
         self.budget_entry.bind("<Return>", lambda event: self.on_set_budget())
-        ctk.CTkButton(budget, text="Speichern", height=40, image=make_icon("check"), compound="left",
-                      command=self.on_set_budget).pack(fill="x", padx=10, pady=(12, 10))
+        ctk.CTkButton(budget, text="Budget speichern", height=36, image=make_icon("check"), compound="left",
+                      command=self.on_set_budget).pack(fill="x", padx=10, pady=(8, 0))
+
+        # Alle Kategorien mit Budget-Stand
+        ctk.CTkLabel(budget, text="Meine Kategorien", font=ctk.CTkFont(size=14, weight="bold")
+                     ).pack(anchor="w", padx=10, pady=(16, 0))
+        self.budget_list = ctk.CTkFrame(budget, fg_color="transparent")
+        self.budget_list.pack(fill="x", padx=6, pady=(4, 10))
 
     def make_field(self, parent, label, placeholder, padx=10, wrap=320):
         """Beschriftung + Eingabefeld untereinander. Gibt das Eingabefeld zurück.
@@ -1048,8 +1067,6 @@ class WishlistApp(ctk.CTk):
         """Liste "Wiederkehrend: Einnahmen und Abos" im Tab Geld erfassen."""
         for child in self.recurring_box.winfo_children():
             child.destroy()
-        names = all_categories(self.savings, self.budgets)
-        self.category_combo.configure(values=names)
         monthly, yearly = subscription_costs(self.recurring)
         if monthly:
             self.subscription_label.configure(
@@ -1195,12 +1212,22 @@ class WishlistApp(ctk.CTk):
         self.done(before, f"{item.name} gelöscht")
 
     def on_money_type(self, value):
-        """Einnahme/Ausgabe umgeschaltet: Kategorie nur bei Ausgaben zeigen."""
+        """Einnahme/Ausgabe umgeschaltet: bei Ausgaben ist die Kategorie Pflicht (sonst "Sonstiges")."""
         if value == "Ausgabe":
-            self.category_box.pack(fill="x", after=self.money_type)
+            self.category_label.configure(text="Kategorie")
+            if not self.category_combo.get().strip():
+                self.category_combo.set("Sonstiges")
         else:
-            self.category_box.pack_forget()
+            self.category_label.configure(text="Kategorie (optional)")
+            if self.category_combo.get() == "Sonstiges":
+                self.category_combo.set("")
         self.on_repeat(self.repeat_switch.get())
+
+    def remember_category(self, category):
+        """Eine neu eingetippte Kategorie automatisch in "Meine Kategorien" aufnehmen."""
+        if category and category.lower() not in (c.lower() for c in self.categories):
+            add_category(self.categories, category)
+            save_settings(self.settings_file, self.settings)
 
     def on_repeat(self, value):
         """Hinweis unter "Wiederholen?"."""
@@ -1230,10 +1257,10 @@ class WishlistApp(ctk.CTk):
             amount = to_number(self.amount_entry.get(), "Betrag")
             if amount <= 0:
                 raise ValueError("Betrag muss grösser als 0 sein.")
-            category = ""
+            category = self.category_combo.get().strip()
             if self.money_type.get() == "Ausgabe":
                 amount = -amount
-                category = self.category_combo.get().strip() or "Sonstiges"
+                category = category or "Sonstiges"
             add_saving(self.savings, amount, self.source_entry.get(), self.money_note_entry.get(),
                        reserved=reserved_total(self.items), category=category)
             if every:
@@ -1252,6 +1279,7 @@ class WishlistApp(ctk.CTk):
         message = f"{sign}{chf(amount)} CHF eingetragen"
         if every:
             message += f" · ab jetzt {EVERY[every]}"
+        self.remember_category(category)
         if category:
             message += f" ({category})" + self.budget_warning(category)
         self.done(before, message)
@@ -1319,31 +1347,43 @@ class WishlistApp(ctk.CTk):
         self.done(before, f"{item.name} erledigt (bezahlt: {chf(item.price)}) · {chf(freed)} CHF wieder frei")
 
     def update_budget(self):
-        """Tab "Budget" neu anzeigen."""
+        """Tab "Kategorien" neu anzeigen: pro-Tag-Betrag und alle Kategorien mit ihrem Budget."""
         for child in self.budget_list.winfo_children():
             child.destroy()
-        self.budget_combo.configure(values=all_categories(self.savings, self.budgets))
-        today = date.today()
-        days = days_left_in_month(today)
-        self.budget_head.configure(text=f"{month_name(today)} · noch {plural(days, 'Tag', 'Tage')}")
-        rows = budget_status(self.savings, self.budgets)
-        if not rows:
-            self.budget_day.configure(text="Noch kein Budget")
-            self.budget_day_caption.configure(text="Lege unten fest, wie viel du pro Monat ausgeben willst, "
-                                                   "z.B. Ausgang 150 CHF.")
-            return
-        self.budget_day.configure(text=f"{chf(daily_allowance(self.savings, self.budgets))} CHF pro Tag")
-        self.budget_day_caption.configure(text="kannst du bis Ende Monat noch ausgeben (alle Budgets zusammen)")
+        # Auswahllisten überall auf den neuesten Stand bringen
+        for combo in (self.category_combo, self.budget_combo, self.ledger_view.set_combo):
+            combo.configure(values=self.categories)
+        if self.budget_combo.get() not in self.categories:
+            self.budget_combo.set(self.categories[0] if self.categories else "")
 
-        for row in rows:
+        today = date.today()
+        self.budget_head.configure(text=f"{month_name(today)} · noch {plural(days_left_in_month(today), 'Tag', 'Tage')}")
+        rows = {row["category"]: row for row in budget_status(self.savings, self.budgets)}
+        if rows:
+            self.budget_day.configure(text=f"{chf(daily_allowance(self.savings, self.budgets))} CHF pro Tag")
+            self.budget_day_caption.configure(text="kannst du bis Ende Monat noch ausgeben (alle Budgets zusammen)")
+        else:
+            self.budget_day.configure(text="Noch kein Budget")
+            self.budget_day_caption.configure(text="Lege unten fest, wie viel du pro Monat für eine Kategorie "
+                                                   "ausgeben willst, z.B. Ausgang 150 CHF.")
+
+        if not self.categories:
+            ctk.CTkLabel(self.budget_list, text="Noch keine Kategorien. Lege oben eine an.",
+                         text_color=GREY_TEXT).pack(anchor="w", padx=4)
+        for name in self.categories:
+            row = rows.get(name)
             box = ctk.CTkFrame(self.budget_list, fg_color=ROW_ODD)
             box.pack(fill="x", pady=3)
             top = ctk.CTkFrame(box, fg_color="transparent")
-            top.pack(fill="x", padx=10, pady=(6, 0))
-            ctk.CTkLabel(top, text=row["category"], font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
-            ctk.CTkButton(top, text="×", width=28, height=28, fg_color="transparent", hover_color=HOVER,
-                          text_color=GREY_TEXT, command=lambda c=row["category"]: self.on_remove_budget(c)
-                          ).pack(side="right")
+            top.pack(fill="x", padx=10, pady=6 if row is None else (6, 0))
+            ctk.CTkLabel(top, text=name, font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
+            delete = ctk.CTkButton(top, text="×", width=28, height=28, fg_color="transparent", hover_color=HOVER,
+                                   text_color=GREY_TEXT, command=lambda c=name: self.on_remove_category(c))
+            delete.pack(side="right")
+            Tooltip(delete, f"Kategorie „{name}“ löschen")
+            if row is None:
+                ctk.CTkLabel(top, text="kein Budget", text_color=GREY_TEXT).pack(side="right", padx=6)
+                continue
             ctk.CTkLabel(top, text=f"{chf(row['spent'])} von {chf(row['budget'])}").pack(side="right", padx=6)
             color = {"ok": BUDGET_OK, "warn": BUDGET_WARN, "over": BUDGET_OVER}[row["state"]]
             bar = ctk.CTkProgressBar(box, height=10, progress_color=color)
@@ -1359,6 +1399,26 @@ class WishlistApp(ctk.CTk):
             ctk.CTkLabel(box, text=text, text_color=text_color, anchor="w",
                          font=ctk.CTkFont(size=13, weight="bold")).pack(fill="x", padx=10, pady=(2, 6))
 
+    def on_add_category(self):
+        self.clear_field_error(self.new_category_entry)
+        try:
+            name = add_category(self.categories, self.new_category_entry.get())
+        except ValueError as error:
+            self.show_field_error(self.new_category_entry, str(error))
+            return
+        save_settings(self.settings_file, self.settings)
+        clear_entry(self.new_category_entry)
+        self.update_budget()
+        self.show_toast(f"Kategorie „{name}“ hinzugefügt")
+
+    def on_remove_category(self, name):
+        """Kategorie aus der Auswahl löschen (samt Budget). Alte Einträge behalten ihre Kategorie."""
+        remove_category(self.categories, name)
+        self.budgets.pop(name, None)
+        save_settings(self.settings_file, self.settings)
+        self.update_budget()
+        self.show_toast(f"Kategorie „{name}“ gelöscht (alte Einträge behalten sie)")
+
     def on_set_budget(self):
         self.clear_field_error(self.budget_entry)
         category = self.budget_combo.get()
@@ -1370,16 +1430,17 @@ class WishlistApp(ctk.CTk):
         save_settings(self.settings_file, self.settings)
         clear_entry(self.budget_entry)
         self.update_budget()
-        if category.strip() in self.budgets:
-            self.show_toast(f"Budget {category.strip()}: {chf(self.budgets[category.strip()])} CHF pro Monat")
+        if category in self.budgets:
+            self.show_toast(f"Budget {category}: {chf(self.budgets[category])} CHF pro Monat")
         else:
-            self.show_toast(f"Budget {category.strip()} gelöscht")
+            self.show_toast(f"Budget {category} gelöscht")
 
-    def on_remove_budget(self, category):
-        set_budget(self.budgets, category, 0)
-        save_settings(self.settings_file, self.settings)
-        self.update_budget()
-        self.show_toast(f"Budget {category} gelöscht")
+    def set_entry_category(self, index, category):
+        """Kategorie eines Kassenbuch-Eintrags ändern (vom Kassenbuch aufgerufen)."""
+        before = self.snapshot()
+        set_saving_category(self.savings, index, category)
+        self.remember_category(category.strip())
+        self.done(before, f"Kategorie geändert: {category.strip()}")
 
     def delete_entry(self, index):
         """Löscht einen Kassenbuch-Eintrag. Wirft ValueError, wenn das nicht geht."""
@@ -1450,7 +1511,14 @@ class LedgerView(ctk.CTkFrame):
             text_color=RED_TEXT, hover_color=RED_HOVER,
         )
         self.delete_button.pack(side="left")
-        self.hint = ctk.CTkLabel(bottom, text="", text_color=GREY_TEXT, anchor="w", justify="left", wraplength=560)
+        # Kategorie eines Eintrags nachträglich setzen (rechts in der unteren Leiste)
+        self.set_button = ctk.CTkButton(bottom, text="Kategorie setzen", height=40, width=140,
+                                        command=self.on_set_category)
+        self.set_button.pack(side="right")
+        self.set_combo = ctk.CTkComboBox(bottom, values=app.categories, height=40, width=170)
+        self.set_combo.set("")
+        self.set_combo.pack(side="right", padx=8)
+        self.hint = ctk.CTkLabel(bottom, text="", text_color=GREY_TEXT, anchor="w", justify="left", wraplength=380)
         self.hint.pack(side="left", padx=12, fill="x", expand=True)
 
         box = ctk.CTkFrame(self, fg_color="transparent")
@@ -1671,14 +1739,29 @@ class LedgerView(ctk.CTkFrame):
     def update_button(self):
         index = self.selected_index()
         set_enabled(self.delete_button, index is not None)
+        set_enabled(self.set_button, index is not None)
+        if index is not None:   # die jetzige Kategorie des Eintrags vorschlagen
+            self.set_combo.set(category_of(self.app.savings[index]))
         if index is None:
-            self.hint.configure(text="Falsch eingetippt? Eintrag anklicken und löschen – "
-                                     "unten erscheint „Rückgängig“, falls es ein Versehen war.", text_color=GREY_TEXT)
+            self.hint.configure(text="Eintrag anklicken: löschen oder rechts die Kategorie ändern",
+                                text_color=GREY_TEXT)
         elif self.app.savings[index].source == "bought":
             self.hint.configure(text="Das ist ein Kauf – den nimmst du bei den Wünschen mit "
                                      "„Kauf rückgängig machen“ zurück.", text_color=GREY_TEXT)
         else:
             self.hint.configure(text="Entf = löschen  ·  Strg+Z = rückgängig", text_color=GREY_TEXT)
+
+    def on_set_category(self):
+        index = self.selected_index()
+        if index is None:
+            return
+        try:
+            self.app.set_entry_category(index, self.set_combo.get())
+        except ValueError as error:
+            self.hint.configure(text="⚠ " + str(error), text_color=RED_TEXT)
+            return
+        if self.entries.exists(str(index)):      # Eintrag bleibt ausgewählt
+            self.entries.selection_set(str(index))
 
     def on_delete(self):
         index = self.selected_index()
