@@ -174,3 +174,13 @@ def item_status(item, savings):
     if item.price <= money:
         return "✓ leistbar"
     return f"fehlt {chf(item.price - money)}"
+
+
+def now_affordable(items, savings):
+    """Namen aller offenen Wünsche, die man sich jetzt leisten kann – wichtigste zuerst."""
+    affordable_items = []
+    for item in sort_items(items):
+        if item_status(item, savings) == "✓ leistbar":
+            affordable_items.append(item.name)
+    return affordable_items
+

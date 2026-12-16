@@ -14,6 +14,7 @@ from .logic import (
     item_status,
     mark_bought,
     missing,
+    now_affordable,
     open_total,
     search_items,
     sort_items,
@@ -60,12 +61,13 @@ class WishlistApp(ctk.CTk):
 
         # Fenster einrichten
         self.title("Wishlist")
-        self.geometry("1150x760")
+        self.geometry("1150x820")
         icon = resource_path("assets/wishlist.ico")
         if sys.platform == "win32" and icon.exists():
             self.iconbitmap(str(icon))  # eigenes Icon oben links im Fenster und in der Taskleiste
         self.minsize(900, 600)
 
+        self.build_welcome()
         self.build_summary()
         self.build_main_area()
         self.build_list(self.left_frame)
@@ -75,6 +77,27 @@ class WishlistApp(ctk.CTk):
         self.refresh()
 
     # ---------- Aufbau: Übersicht oben ----------
+
+    def build_welcome(self):
+        """Grüner Kasten ganz oben: was man sich jetzt leisten kann."""
+        names = now_affordable(self.items, self.savings)
+        if not names:
+            return  # nichts leistbar -> kein Kasten
+
+        text = "Du hast genug Geld für: " + ", ".join(names[:5])
+        if len(names) > 5:
+            text += f" und {len(names) - 5} weitere"
+
+        self.welcome_box = ctk.CTkFrame(self, fg_color="#1e3a2a", border_color="#2f6b46", border_width=1)
+        self.welcome_box.pack(fill="x", padx=20, pady=(20, 0))
+
+        ctk.CTkLabel(self.welcome_box, text="✓ Jetzt leistbar!", text_color="#9fe0b3",
+                     font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=16, pady=(10, 0))
+        ctk.CTkLabel(self.welcome_box, text=text, justify="left").pack(anchor="w", padx=16, pady=(0, 10))
+
+        close = ctk.CTkButton(self.welcome_box, text="×", width=32, height=32, fg_color="transparent",
+                              hover_color="#2f6b46", text_color="#9fe0b3", command=self.welcome_box.destroy)
+        close.place(relx=1.0, x=-8, y=8, anchor="ne")
 
     def build_summary(self):
         """Drei Boxen nebeneinander + Fortschrittsbalken."""

@@ -17,6 +17,7 @@ from wishlist.logic import (
     item_status,
     mark_bought,
     missing,
+    now_affordable,
     open_total,
     search_items,
     sort_items,
@@ -237,3 +238,19 @@ def test_item_status_affordable():
 def test_item_status_missing():
     items = make_items()                          # Bike kostet 250, Kontostand 10
     assert item_status(items[0], make_savings()) == "fehlt 240.00"
+
+
+def test_now_affordable_nothing_when_too_expensive():
+    # Bike (250) ist zu teuer, Helmet ist schon gekauft -> nichts leistbar
+    assert now_affordable(make_items(), make_savings()) == []
+
+
+def test_now_affordable_finds_cheap_items_most_important_first():
+    items = make_items() + [
+        Item(id=3, name="Bell", price=5.0, priority=4, bought=False),
+        Item(id=4, name="Gloves", price=8.0, priority=1, bought=False),
+    ]
+
+    result = now_affordable(items, make_savings())   # Kontostand 10
+
+    assert result == ["Gloves", "Bell"]               # Priorität 1 vor 4
