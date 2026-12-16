@@ -378,12 +378,13 @@ def test_delete_saving_removes_entry():
     assert balance(savings) == 20
 
 
-def test_delete_saving_refuses_purchase():
+def test_delete_saving_purchase_makes_wish_open_again():
     items = make_items()
-    savings = make_rich_savings()
-    mark_bought(items, savings, 1)
-    with pytest.raises(ValueError):
-        delete_saving(items, savings, len(savings) - 1)
+    savings = make_rich_savings()                    # 310
+    mark_bought(items, savings, 1)                   # Bike 250
+    delete_saving(items, savings, len(savings) - 1)
+    assert items[0].bought is False
+    assert balance(savings) == 310
 
 
 def test_delete_saving_refuses_negative_balance():

@@ -1455,9 +1455,13 @@ class WishlistApp(ctk.CTk):
         """Löscht einen Kassenbuch-Eintrag. Wirft ValueError, wenn das nicht geht."""
         before = self.snapshot()
         saving = self.savings[index]
-        delete_saving(self.items, self.savings, index)
+        changed = delete_saving(self.items, self.savings, index)
         sign = "+" if saving.amount > 0 else ""
-        self.done(before, f"Eintrag {sign}{chf(saving.amount)} CHF ({saving.source}) gelöscht")
+        what = {"bought": "Kauf", "paid": "Teilzahlung"}.get(saving.source, saving.source)
+        message = f"Eintrag {sign}{chf(saving.amount)} CHF ({what}) gelöscht"
+        if changed:
+            message += f" · {changed}"
+        self.done(before, message)
 
 
 class LedgerView(ctk.CTkFrame):
@@ -1755,8 +1759,10 @@ class LedgerView(ctk.CTkFrame):
             self.hint.configure(text="Eintrag anklicken: löschen oder rechts die Kategorie ändern",
                                 text_color=GREY_TEXT)
         elif self.app.savings[index].source == "bought":
-            self.hint.configure(text="Das ist ein Kauf – den nimmst du bei den Wünschen mit "
-                                     "„Kauf rückgängig machen“ zurück.", text_color=GREY_TEXT)
+            self.hint.configure(text="Kauf löschen = der Wunsch ist danach wieder offen", text_color=GREY_TEXT)
+        elif self.app.savings[index].source == "paid":
+            self.hint.configure(text="Teilzahlung löschen = beim Wunsch ist entsprechend weniger bezahlt",
+                                text_color=GREY_TEXT)
         else:
             self.hint.configure(text="Entf = löschen  ·  Strg+Z = rückgängig", text_color=GREY_TEXT)
 

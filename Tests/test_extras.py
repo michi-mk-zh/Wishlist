@@ -116,11 +116,23 @@ def test_buying_after_partial_payments_only_pays_the_rest():
     assert balance(savings) == 500
 
 
-def test_delete_saving_refuses_payment_from_reserve():
+def test_delete_payment_lowers_paid():
     items, savings = make_lessons()
-    pay_from_reserve(items, savings, 1, 90)
-    with pytest.raises(ValueError):
-        delete_saving(items, savings, len(savings) - 1)
+    pay_from_reserve(items, savings, 1, 90, "Lektion 1")
+    pay_from_reserve(items, savings, 1, 90, "Lektion 2")
+    changed = delete_saving(items, savings, len(savings) - 1)
+    assert items[0].paid == 90
+    assert balance(savings) == 3910
+    assert "Fahrlektionen" in changed
+
+
+def test_delete_payment_of_finished_wish_opens_it_again():
+    items, savings = make_lessons()
+    pay_from_reserve(items, savings, 1, 3200)
+    finish_item(items, 1)                            # Preis = 3200, erledigt
+    delete_saving(items, savings, len(savings) - 1)
+    assert items[0].paid == 0
+    assert items[0].bought is False
 
 
 # ---------- Gekauft am ----------

@@ -427,22 +427,51 @@ def monthly_totals(savings):
 def delete_saving(items, savings, index):
     """Löscht den Eintrag an dieser Stelle aus dem Kassenbuch.
 
-    Wirft einen ValueError, wenn es ein Kauf ist (dafür gibt es "Kauf rückgängig machen")
-    oder wenn danach zu wenig Geld da wäre.
+    Gehört der Eintrag zu einem Wunsch, wird der Wunsch passend zurückgesetzt:
+    - Kauf ("bought") gelöscht -> der Wunsch ist wieder offen
+    - Teilzahlung ("paid") gelöscht -> beim Wunsch ist entsprechend weniger bezahlt
+
+    Gibt einen kurzen Text zurück, was beim Wunsch geändert wurde ("" = nichts).
+    Wirft einen ValueError, wenn danach zu wenig Geld da wäre.
     """
     if not 0 <= index < len(savings):
         raise ValueError("Diesen Eintrag gibt es nicht.")
     saving = savings[index]
-    if saving.source == "bought":
-        raise ValueError("Käufe bitte in der Liste mit „Kauf rückgängig machen“ zurücknehmen.")
-    if saving.source == "paid":
-        raise ValueError("Teilzahlungen bitte direkt danach mit „Rückgängig“ zurücknehmen.")
     money_after = round(balance(savings) - saving.amount, 2)
     if money_after < 0:
         raise ValueError(f"Geht nicht: Der Kontostand wäre danach {chf(money_after)} CHF.")
     if money_after < round(reserved_total(items), 2):
         raise ValueError("Geht nicht: Dann wäre weniger Geld da, als für Wünsche zurückgelegt ist.")
+
+    changed = ""
+    item = wish_of(items, saving)
+    if item is not None and saving.source == "bought":
+        item.bought = False
+        item.bought_on = None
+        changed = f"{item.name} ist wieder offen"
+    elif item is not None and saving.source == "paid":
+        item.paid = round(max(0.0, item.paid + saving.amount), 2)   # amount ist negativ
+        if item.bought and item.price > item.paid:   # war mit "Fertig" abgeschlossen -> wieder offen
+            item.bought = False
+            item.bought_on = None
+        changed = f"bei {item.name} jetzt {chf(item.paid)} CHF bezahlt"
     savings.pop(index)
+    return changed
+
+
+def wish_of(items, saving):
+    """Der Wunsch, zu dem ein Kauf oder eine Teilzahlung gehört (oder None).
+
+    Käufe haben als Notiz den Namen des Wunsches, Teilzahlungen "Name" oder "Name – Notiz".
+    """
+    if saving.source == "bought":
+        matches = [item for item in items if item.bought and item.name == saving.note]
+    elif saving.source == "paid":
+        matches = [item for item in items
+                   if saving.note == item.name or saving.note.startswith(item.name + " – ")]
+    else:
+        return None
+    return matches[-1] if matches else None
 
 
 # ---------- Teilzahlungen ("Teil bezahlen", z.B. Anzahlung oder einzelne Fahrlektionen) ----------
