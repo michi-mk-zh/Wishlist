@@ -6,7 +6,7 @@ from ..models import Saving
 from .checks import to_number, check_text, parse_day, chf
 from .money import balance, reserved_total, insert_saving
 from .loans import LOAN_SOURCES, loan_of, delete_loan
-from .categories import category_of
+from .categories import category_of, spending_by_category
 
 
 def add_saving(savings, amount, source, note="", reserved=0.0, category="", day=None):
@@ -191,15 +191,22 @@ def filter_savings(savings, kind="Alle", month="", text="", category=""):
 def balance_by_month(savings, count=6):
     """Für das Diagramm: die letzten `count` Monate mit Einnahmen, Ausgaben und Kontostand am Monatsende.
 
+    count=None: alle Monate vom ersten bis zum letzten Eintrag.
     Liste von Dictionaries, ältester Monat zuerst. Monate ohne Einträge zählen auch (mit 0).
+    "key" ist z.B. "2026-12" – gleich wie beim Monatsfilter, darum kann man einen Balken anklicken.
     """
     if not savings:
         return []
     last = max(s.date for s in savings)
+    first = min(s.date for s in savings)
     months = []
     year, month = last.year, last.month
-    for _ in range(count):
+    while True:
         months.append((year, month))
+        if count is not None and len(months) >= count:
+            break
+        if count is None and (year, month) <= (first.year, first.month):
+            break
         year, month = (year - 1, 12) if month == 1 else (year, month - 1)
     months.reverse()
 
@@ -208,9 +215,47 @@ def balance_by_month(savings, count=6):
         in_month = [s for s in savings if (s.date.year, s.date.month) == (year, month)]
         end = [s for s in savings if (s.date.year, s.date.month) <= (year, month)]
         result.append({
+            "key": f"{year}-{month:02d}",
+            "year": year,
             "label": MONTHS[month - 1][:3],
             "income": sum(s.amount for s in in_month if s.amount > 0),
             "expense": sum(s.amount for s in in_month if s.amount < 0),
             "balance": sum(s.amount for s in end),
         })
     return result
+
+
+def month_overview(savings, month=""):
+    """Zusammenfassung für die Zeile über der Tabelle.
+
+    month: "2026-12" für einen Monat oder "" für die ganze Zeit. Gibt ein Dictionary zurück:
+    name, income, expense (negativ), saved (= income + expense), count, top (Kategorie, Betrag) oder None,
+    previous (Name und Ausgaben des Vormonats) oder None, months (Anzahl Monate, für den Durchschnitt).
+    """
+    if month:
+        year, number = (int(part) for part in month.split("-"))
+        chosen = [s for s in savings if (s.date.year, s.date.month) == (year, number)]
+        name = month_name(date(year, number, 1))
+    else:
+        chosen = list(savings)
+        name = "Gesamte Zeit"
+    income = round(sum(s.amount for s in chosen if s.amount > 0), 2)
+    expense = round(sum(s.amount for s in chosen if s.amount < 0), 2)
+    spending = spending_by_category(savings, month)
+    previous = None
+    if month:
+        year, number = (year - 1, 12) if number == 1 else (year, number - 1)
+        before = [s for s in savings if (s.date.year, s.date.month) == (year, number)]
+        if before:
+            previous = {"name": month_name(date(year, number, 1)),
+                        "expense": round(sum(s.amount for s in before if s.amount < 0), 2)}
+    return {
+        "name": name,
+        "income": income,
+        "expense": expense,
+        "saved": round(income + expense, 2),
+        "count": len(chosen),
+        "top": spending[0] if spending else None,
+        "previous": previous,
+        "months": len(balance_by_month(savings, None)),
+    }

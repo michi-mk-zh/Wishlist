@@ -219,7 +219,9 @@ def test_month_options_newest_first():
 def test_balance_by_month():
     result = balance_by_month(make_ledger(), count=3)
     assert [row["label"] for row in result] == ["Okt", "Nov", "Dez"]
-    assert result[1] == {"label": "Nov", "income": 50.0, "expense": -45.0, "balance": 5.0}
+    assert {k: result[1][k] for k in ("label", "income", "expense", "balance")} == \
+        {"label": "Nov", "income": 50.0, "expense": -45.0, "balance": 5.0}
+    assert result[1]["key"] == "2026-11"
     assert result[2]["balance"] == 3915.0
 
 

@@ -10,7 +10,7 @@ import customtkinter as ctk
 
 from ..export import export_csv, export_xlsx
 from ..logic import (
-    balance_by_month, category_of, delete_saving, edit_saving, filter_savings, month_options,
+    balance_by_month, category_of, delete_saving, edit_saving, filter_savings, month_options, month_overview,
     set_saving_category, source_label, spending_by_category,
 )
 from .dialogs import EntryDialog
@@ -82,6 +82,8 @@ class LedgerView(ctk.CTkFrame):
     """Das Kassenbuch: Diagramm oben, Filter und Suche, alle Einträge, Einträge löschen."""
 
     # (Schlüssel, Überschrift, Ausrichtung, Breite, darf breiter werden)
+    RANGES = {"6 Monate": 6, "12 Monate": 12, "Alles": None}
+
     COLUMNS = (("date", "Datum", "w", 100, False), ("kind", "Art", "w", 115, False),
                ("category", "Kategorie", "w", 130, False), ("source", "Quelle", "w", 160, True),
                ("note", "Notiz", "w", 200, True), ("amount", "Betrag (CHF)", "e", 130, False))
@@ -94,12 +96,17 @@ class LedgerView(ctk.CTkFrame):
         self.month = ""                 # "" = alle Monate, sonst z.B. "2026-12"
         self.month_keys = {"Alle Monate": ""}
         self.category = ""              # "" = alle Kategorien
+        self.range = "6 Monate"         # Zeitraum der Diagramme "Balken" und "Kontostand"
+        self.chart_months = []          # die gerade gezeichneten Monate (für den Klick auf einen Balken)
         scale = ctk.ScalingTracker.get_widget_scaling(self)
 
         # --- Kopf: Titel + Diagramm-Art ---
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=16, pady=(12, 0))
         ctk.CTkLabel(top, text="Kassenbuch", font=ctk.CTkFont(size=17, weight="bold")).pack(side="left")
+        self.range_switch = ctk.CTkSegmentedButton(top, values=list(self.RANGES), command=self.on_range)
+        self.range_switch.set(self.range)
+        self.range_switch.pack(side="left", padx=(16, 0))
         self.chart_switch = ctk.CTkSegmentedButton(top, values=["Balken", "Kontostand", "Kategorien"],
                                                    command=self.on_chart_mode)
         self.chart_switch.set(self.chart_mode)
@@ -112,6 +119,13 @@ class LedgerView(ctk.CTkFrame):
         self.chart = tk.Canvas(self, height=int(170 * scale), highlightthickness=0)
         self.chart.pack(fill="x", padx=16, pady=(8, 0))
         self.chart.bind("<Configure>", lambda event: self.draw_chart())   # neu zeichnen, wenn sich die Grösse ändert
+        self.chart.bind("<Button-1>", self.on_chart_click)                # Klick auf einen Monat = Filter
+        self.chart.bind("<Motion>", self.on_chart_motion)
+
+        # --- Monatsübersicht: eine Zeile mit dem Wichtigsten zum gewählten Monat (oder zur ganzen Zeit) ---
+        self.overview = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=int(1000 * scale),
+                                     font=ctk.CTkFont(size=14))
+        self.overview.pack(fill="x", padx=16, pady=(8, 0))
 
         # --- Filter und Suche ---
         filters = ctk.CTkFrame(self, fg_color="transparent")
@@ -184,28 +198,63 @@ class LedgerView(ctk.CTkFrame):
 
     def on_chart_mode(self, mode):
         self.chart_mode = mode
+        self.chart.configure(cursor="")
+        # Beim Kreisdiagramm gilt der Monatsfilter, nicht der Zeitraum
+        self.range_switch.configure(state="disabled" if mode == "Kategorien" else "normal")
         self.draw_chart()
 
     def draw_chart(self):
-        """Zeichnet die letzten 6 Monate: Balken (Einnahmen/Ausgaben) oder die Kontostand-Linie."""
+        """Zeichnet Balken (Einnahmen/Ausgaben) oder die Kontostand-Linie für den gewählten Zeitraum.
+
+        Der im Filter gewählte Monat ist hinterlegt und kräftig, die anderen Monate sind blasser.
+        """
         canvas = self.chart
         canvas.delete("all")
-        canvas.configure(bg=now(self.cget("fg_color")))   # gleiche Farbe wie der Rahmen
+        background = now(self.cget("fg_color"))
+        canvas.configure(bg=background)   # gleiche Farbe wie der Rahmen
         scale = ctk.ScalingTracker.get_widget_scaling(self)
         width, height = canvas.winfo_width(), canvas.winfo_height()
-        months = balance_by_month(self.app.savings, 6)
+        months = balance_by_month(self.app.savings, self.RANGES[self.range])
+        self.chart_months = months
         if width < 50 or not months:
             return
         small = ("Segoe UI", -int(12 * scale))
         normal = ("Segoe UI", -int(13 * scale))
+        bold = ("Segoe UI", -int(13 * scale), "bold")
         top, bottom = int(40 * scale), int(22 * scale)     # Platz für Legende/Zahlen oben und Monate unten
         usable = height - top - bottom
         column = width / len(months)
-        canvas.create_line(0, height - bottom, width, height - bottom, fill=now(BORDER))
+        # Bei vielen Monaten nur jede n-te Beschriftung, sonst überlappen sie
+        step = max(1, math.ceil(int(48 * scale) / column))
+        # Zahlen über den Balken nur, wenn genug Platz ist (sonst nur beim gewählten Monat)
+        with_values = column >= (100 if self.chart_mode == "Balken" else 70) * scale
+        many_years = months[0]["year"] != months[-1]["year"]
 
         if self.chart_mode == "Kategorien":
             self.draw_donut(canvas, width, height, scale, small, normal)
-        elif self.chart_mode == "Balken":
+            return
+
+        # Gewählter Monat: hinterlegte Spalte
+        selected = next((i for i, m in enumerate(months) if m["key"] == self.month), None)
+        if selected is not None:
+            canvas.create_rectangle(column * selected + 2, top - int(14 * scale), column * (selected + 1) - 2,
+                                    height, fill=now(HOVER), width=0)
+        canvas.create_line(0, height - bottom, width, height - bottom, fill=now(BORDER))
+
+        def color_for(color, i):
+            """Andere Monate blasser, wenn ein Monat gewählt ist."""
+            return now(color) if selected is None or i == selected else self.fade(color, background)
+
+        for i, m in enumerate(months):
+            if i % step == 0 or i == selected:
+                label = m["label"]
+                if many_years and (m["label"] == "Jan" or i == 0):
+                    label += f" {m['year'] % 100:02d}"        # z.B. "Jan 27", damit man das Jahr sieht
+                canvas.create_text(column * i + column / 2, height - bottom + 4, text=label, anchor="n",
+                                   fill=now(TEXT) if i == selected else now(GREY_TEXT),
+                                   font=bold if i == selected else normal)
+
+        if self.chart_mode == "Balken":
             # Legende oben links: Kästchen + Wort
             box = int(12 * scale)
             x = int(4 * scale)
@@ -213,39 +262,77 @@ class LedgerView(ctk.CTkFrame):
                 canvas.create_rectangle(x, 4, x + box, 4 + box, fill=now(color), width=0)
                 label = canvas.create_text(x + box + 6, 4 + box / 2, text=text, anchor="w", fill=now(TEXT), font=normal)
                 x = canvas.bbox(label)[2] + int(18 * scale)
+            canvas.create_text(width - 4, 4, text="Klick auf einen Monat = nur diesen Monat zeigen", anchor="ne",
+                               fill=now(GREY_TEXT), font=small)
 
             biggest = max(max(m["income"], -m["expense"]) for m in months) or 1
-            bar = min(int(26 * scale), column / 4)
+            bar = max(2, min(int(26 * scale), column / 4))
             for i, m in enumerate(months):
                 middle = column * i + column / 2
-                for value, color, x, sign in ((m["income"], INCOME_BAR, middle - bar - 2, "+"),
-                                              (-m["expense"], EXPENSE_BAR, middle + 2, "−")):
+                for value, color, x, sign in ((m["income"], INCOME_BAR, middle - bar - 1, "+"),
+                                              (-m["expense"], EXPENSE_BAR, middle + 1, "−")):
                     # Wurzel-Skala: die 4'000 von Papa machen die kleinen Monate sonst unsichtbar
                     bar_height = math.sqrt(value / biggest) * usable if value > 0 else 0
                     y = height - bottom - bar_height
-                    canvas.create_rectangle(x, y, x + bar, height - bottom, fill=now(color), width=0)
-                    if value > 0:
+                    canvas.create_rectangle(x, y, x + bar, height - bottom, fill=color_for(color, i), width=0)
+                    if value > 0 and (with_values or i == selected):
                         label = "•••" if HIDDEN["on"] else sign + f"{value:,.0f}".replace(",", "'")
-                        canvas.create_text(x + bar / 2, y - 2, text=label,
-                                           anchor="s", fill=now(TEXT), font=small)
-                canvas.create_text(middle, height - bottom + 4, text=m["label"], anchor="n",
-                                   fill=now(GREY_TEXT), font=normal)
+                        canvas.create_text(x + bar / 2, y - 2, text=label, anchor="s", fill=now(TEXT),
+                                           font=bold if i == selected else small)
         else:
             low = min(0, min(m["balance"] for m in months))
             high = max(m["balance"] for m in months) or 1
             points = []
             for i, m in enumerate(months):
                 x = column * i + column / 2
-                y = height - bottom - (m["balance"] - low) / (high - low) * usable
+                y = height - bottom - (m["balance"] - low) / (high - low or 1) * usable
                 points.append((x, y))
-                canvas.create_text(x, height - bottom + 4, text=m["label"], anchor="n",
-                                   fill=now(GREY_TEXT), font=normal)
-                canvas.create_text(x, y - 6, text=show_chf(m["balance"]), anchor="s", fill=now(TEXT), font=small)
-            canvas.create_line(*[value for point in points for value in point], fill=now(LINK),
-                               width=max(2, int(3 * scale)))
-            r = 4 * scale
-            for x, y in points:
+                if with_values or i == selected or i == len(months) - 1:
+                    canvas.create_text(x, y - 6, text=show_chf(m["balance"]), anchor="s", fill=now(TEXT),
+                                       font=bold if i == selected else small)
+            if len(points) > 1:
+                canvas.create_line(*[value for point in points for value in point], fill=now(LINK),
+                                   width=max(2, int(3 * scale)))
+            for i, (x, y) in enumerate(points):
+                r = (6 if i == selected else 4) * scale
                 canvas.create_oval(x - r, y - r, x + r, y + r, fill=now(LINK), width=0)
+
+    def fade(self, color, background):
+        """Mischt eine Farbe mit dem Hintergrund (35 % Farbe) – für die nicht gewählten Monate."""
+        (r1, g1, b1), (r2, g2, b2) = self.chart.winfo_rgb(now(color)), self.chart.winfo_rgb(background)
+        mix = lambda a, b: int((a * 0.35 + b * 0.65) / 257)
+        return f"#{mix(r1, r2):02x}{mix(g1, g2):02x}{mix(b1, b2):02x}"
+
+    def month_at(self, x):
+        """Welcher Monat liegt an dieser x-Position im Diagramm? (Schlüssel wie "2026-12" oder None)"""
+        if self.chart_mode == "Kategorien" or not self.chart_months:
+            return None
+        index = int(x / (self.chart.winfo_width() / len(self.chart_months)))
+        return self.chart_months[index]["key"] if 0 <= index < len(self.chart_months) else None
+
+    def on_chart_click(self, event):
+        key = self.month_at(event.x)
+        if key:
+            self.select_month(key)
+
+    def on_chart_motion(self, event):
+        """Hand-Cursor über den Monaten: man sieht, dass man klicken kann."""
+        if self.chart_mode != "Kategorien":
+            self.chart.configure(cursor="hand2" if self.month_at(event.x) else "")
+
+    def select_month(self, key):
+        """Monat im Filter setzen (nochmals denselben anklicken = wieder alle Monate)."""
+        self.month = "" if self.month == key else key
+        if self.month and self.month not in self.month_keys.values():
+            self.month = ""        # Monat ohne Einträge: es gibt nichts zu zeigen
+            self.app.show_toast("In diesem Monat gibt es keine Einträge.", ok=False)
+        self.month_menu.set(next(name for name, k in self.month_keys.items() if k == self.month))
+        self.draw_chart()
+        self.fill_table()
+
+    def on_range(self, label):
+        self.range = label
+        self.draw_chart()
 
     def draw_donut(self, canvas, width, height, scale, small, normal):
         """Kreisdiagramm "Wohin geht mein Geld?" für den gewählten Monat (oder alles).
@@ -361,9 +448,32 @@ class LedgerView(ctk.CTkFrame):
         expense = sum(s.amount for i, s in shown if s.amount < 0)
         total = income + expense
         count = plural(len(shown), "Eintrag", "Einträge")
-        self.summary.configure(text=f"{count} · Einnahmen +{show_chf(income)} · Ausgaben {show_chf(expense)} · "
-                                    f"Saldo {'+' if total >= 0 else ''}{show_chf(total)}   (↻ = automatisch eingetragen)")
+        self.summary.configure(text=f"Angezeigt: {count} · Einnahmen +{show_chf(income)} · Ausgaben "
+                                    f"{show_chf(expense)} · Saldo {'+' if total >= 0 else ''}{show_chf(total)}"
+                                    f"   (↻ = automatisch eingetragen)")
+        self.update_overview()
         self.update_button()
+
+    def update_overview(self):
+        """Zeile "Dezember 2026: Einnahmen … · Ausgaben … · Gespart … · Grösste Ausgabe …"."""
+        if not self.app.savings:
+            self.overview.configure(text="")
+            return
+        info = month_overview(self.app.savings, self.month)
+        saved = info["saved"]
+        parts = [f"Einnahmen +{show_chf(info['income'])}", f"Ausgaben {show_chf(info['expense'])}",
+                 ("Gespart +" if saved >= 0 else "Mehr ausgegeben als eingenommen: ") + show_chf(abs(saved))]
+        if info["top"]:
+            parts.append(f"Grösste Ausgabe: {info['top'][0]} {show_chf(info['top'][1])}")
+        if info["previous"] and not HIDDEN["on"]:
+            difference = info["expense"] - info["previous"]["expense"]   # beide negativ
+            month = info["previous"]["name"].split()[0]
+            if abs(difference) >= 0.01:
+                more = difference < 0
+                parts.append(f"{show_chf(abs(difference))} {'mehr' if more else 'weniger'} ausgegeben als im {month}")
+        if not self.month and info["months"] > 1:
+            parts.append(f"Ø pro Monat gespart: {show_chf(saved / info['months'])}")
+        self.overview.configure(text=f"{info['name']}:   " + "  ·  ".join(parts))
 
     def selected_index(self):
         selection = self.entries.selection()
