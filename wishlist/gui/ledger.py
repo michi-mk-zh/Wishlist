@@ -10,8 +10,8 @@ import customtkinter as ctk
 
 from ..export import export_csv, export_xlsx
 from ..logic import (
-    balance_by_month, category_of, delete_saving, edit_saving, filter_savings, month_options, month_overview,
-    set_saving_category, source_label, spending_by_category,
+    add_months, balance_by_month, category_of, chart_window, delete_saving, edit_saving, filter_savings, month_options, month_overview,
+    month_name, set_saving_category, source_label, spending_by_category,
 )
 from .dialogs import EntryDialog
 from .helpers import HIDDEN, plural, set_enabled, show_chf
@@ -98,6 +98,7 @@ class LedgerView(ctk.CTkFrame):
         self.category = ""              # "" = alle Kategorien
         self.range = "6 Monate"         # Zeitraum der Diagramme "Balken" und "Kontostand"
         self.chart_months = []          # die gerade gezeichneten Monate (für den Klick auf einen Balken)
+        self.chart_end = ""             # letzter Monat im Diagramm ("" = neuester); mit ◀ / ▶ blättern
         scale = ctk.ScalingTracker.get_widget_scaling(self)
 
         # --- Kopf: Titel + Diagramm-Art ---
@@ -114,6 +115,21 @@ class LedgerView(ctk.CTkFrame):
         ctk.CTkButton(top, text="Exportieren …", height=30, width=120, command=app.on_export,
                       fg_color="transparent", border_width=1, border_color=BORDER, text_color=TEXT,
                       hover_color=HOVER).pack(side="right", padx=10)
+
+        # --- Blättern: ältere / neuere Monate im Diagramm ---
+        nav = ctk.CTkFrame(self, fg_color="transparent")
+        nav.pack(fill="x", padx=16, pady=(8, 0))
+        button = dict(height=30, width=96, fg_color="transparent", border_width=1, border_color=BORDER,
+                      text_color=TEXT, hover_color=HOVER)
+        self.back_button = ctk.CTkButton(nav, text="◀ Früher", command=lambda: self.move_window(-1), **button)
+        self.back_button.pack(side="left")
+        self.window_label = ctk.CTkLabel(nav, text="", width=210, font=ctk.CTkFont(size=14, weight="bold"))
+        self.window_label.pack(side="left", padx=8)
+        self.forward_button = ctk.CTkButton(nav, text="Später ▶", command=lambda: self.move_window(1), **button)
+        self.forward_button.pack(side="left")
+        self.chart_hint = ctk.CTkLabel(nav, text="Klick auf einen Monat = nur diesen Monat zeigen",
+                                       text_color=GREY_TEXT, font=ctk.CTkFont(size=13))
+        self.chart_hint.pack(side="right")
 
         # --- Diagramm (normales tk.Canvas: darauf kann man Rechtecke, Linien und Text zeichnen) ---
         self.chart = tk.Canvas(self, height=int(170 * scale), highlightthickness=0)
@@ -214,8 +230,11 @@ class LedgerView(ctk.CTkFrame):
         canvas.configure(bg=background)   # gleiche Farbe wie der Rahmen
         scale = ctk.ScalingTracker.get_widget_scaling(self)
         width, height = canvas.winfo_width(), canvas.winfo_height()
-        months = balance_by_month(self.app.savings, self.RANGES[self.range])
+        count = self.RANGES[self.range]
+        self.chart_end, can_back, can_forward = chart_window(self.app.savings, count, self.chart_end)
+        months = balance_by_month(self.app.savings, count, self.chart_end)
         self.chart_months = months
+        self.update_navigation(months, can_back, can_forward)
         if width < 50 or not months:
             return
         small = ("Segoe UI", -int(12 * scale))
@@ -262,8 +281,6 @@ class LedgerView(ctk.CTkFrame):
                 canvas.create_rectangle(x, 4, x + box, 4 + box, fill=now(color), width=0)
                 label = canvas.create_text(x + box + 6, 4 + box / 2, text=text, anchor="w", fill=now(TEXT), font=normal)
                 x = canvas.bbox(label)[2] + int(18 * scale)
-            canvas.create_text(width - 4, 4, text="Klick auf einen Monat = nur diesen Monat zeigen", anchor="ne",
-                               fill=now(GREY_TEXT), font=small)
 
             biggest = max(max(m["income"], -m["expense"]) for m in months) or 1
             bar = max(2, min(int(26 * scale), column / 4))
@@ -296,6 +313,40 @@ class LedgerView(ctk.CTkFrame):
             for i, (x, y) in enumerate(points):
                 r = (6 if i == selected else 4) * scale
                 canvas.create_oval(x - r, y - r, x + r, y + r, fill=now(LINK), width=0)
+
+    def update_navigation(self, months, can_back, can_forward):
+        """Knöpfe ◀ / ▶ und der Text "Mai – Oktober 2026" über dem Diagramm."""
+        donut = self.chart_mode == "Kategorien"
+        set_enabled(self.back_button, can_back and not donut)
+        set_enabled(self.forward_button, can_forward and not donut)
+        if donut:
+            text = "Kreis: " + (month_name_of(self.month) if self.month else "gesamte Zeit")
+        elif not months:
+            text = ""
+        else:
+            first, last = months[0], months[-1]
+            start = month_name_of(first["key"])
+            if first["year"] == last["year"]:
+                start = start.split()[0]          # "Juli – Dezember 2026" statt "Juli 2026 – Dezember 2026"
+            text = f"{start} – {month_name_of(last['key'])}"
+        self.window_label.configure(text=text)
+        self.chart_hint.configure(text="Klick auf ein Stück = nur diese Kategorie" if donut
+                                  else "Klick auf einen Monat = nur diesen Monat zeigen")
+
+    def move_window(self, direction):
+        """◀ Früher / Später ▶: um einen ganzen Zeitraum (6 oder 12 Monate) blättern."""
+        count = self.RANGES[self.range]
+        if count is None:
+            return
+        end = self.chart_end or chart_window(self.app.savings, count)[0]
+        self.chart_end = add_months(end, direction * count)
+        self.draw_chart()
+
+    def show_month_in_chart(self):
+        """Ist der gewählte Monat gerade nicht im Diagramm, dorthin springen (er steht dann in der Mitte)."""
+        count = self.RANGES[self.range]
+        if self.month and count and self.month not in [m["key"] for m in self.chart_months]:
+            self.chart_end = add_months(self.month, count // 2)
 
     def fade(self, color, background):
         """Mischt eine Farbe mit dem Hintergrund (35 % Farbe) – für die nicht gewählten Monate."""
@@ -332,7 +383,11 @@ class LedgerView(ctk.CTkFrame):
 
     def on_range(self, label):
         self.range = label
-        self.draw_chart()
+        self.chart_end = ""          # neuer Zeitraum: wieder bei den neuesten Monaten beginnen
+        self.draw_chart()            # zeichnen, damit chart_months stimmt …
+        if self.month:
+            self.show_month_in_chart()   # … und falls der gewählte Monat fehlt: hinspringen
+            self.draw_chart()
 
     def draw_donut(self, canvas, width, height, scale, small, normal):
         """Kreisdiagramm "Wohin geht mein Geld?" für den gewählten Monat (oder alles).
@@ -398,6 +453,7 @@ class LedgerView(ctk.CTkFrame):
 
     def on_month(self, label):
         self.month = self.month_keys.get(label, "")
+        self.show_month_in_chart()
         self.draw_chart()       # das Kreisdiagramm zeigt den gewählten Monat
         self.fill_table()
 
@@ -529,3 +585,9 @@ class LedgerView(ctk.CTkFrame):
             self.app.delete_entry(index)
         except ValueError as error:
             self.hint.configure(text="⚠ " + str(error), text_color=RED_TEXT)
+
+
+def month_name_of(key):
+    """ "2026-10" -> "Oktober 2026"."""
+    year, month = (int(part) for part in key.split("-"))
+    return month_name(date(year, month, 1))

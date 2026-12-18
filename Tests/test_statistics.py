@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from wishlist.logic import balance_by_month, month_overview
+from wishlist.logic import add_months, balance_by_month, chart_window, month_overview
 from wishlist.models import Saving
 
 
@@ -52,3 +52,26 @@ def test_month_overview_without_previous_month():
     overview = month_overview(make(), "2026-01")
     assert overview["previous"] is None                  # Dezember 2025 hatte keine Einträge
     assert month_overview([], "2026-01")["top"] is None
+
+
+def test_add_months():
+    assert add_months("2026-11", 3) == "2027-02"
+    assert add_months("2026-01", -1) == "2025-12"
+    assert add_months("2026-05", 0) == "2026-05"
+
+
+def test_window_end_shows_older_months():
+    result = balance_by_month(make(), 2, end="2026-01")
+    assert [row["key"] for row in result] == ["2025-12", "2026-01"]
+    assert result[1]["balance"] == 120.0
+
+
+def test_chart_window_limits():
+    savings = make()                                     # Einträge Nov 2025 – Feb 2026
+    assert chart_window(savings, 2) == ("2026-02", True, False)        # neueste: nur zurück
+    assert chart_window(savings, 2, "2025-12") == ("2025-12", False, True)   # ältestes Fenster
+    assert chart_window(savings, 2, "2020-01") == ("2025-12", False, True)   # zu weit zurück -> begrenzt
+    assert chart_window(savings, 2, "2030-01") == ("2026-02", True, False)   # zu weit vor -> begrenzt
+    assert chart_window(savings, 12) == ("2026-02", False, False)      # alles passt hinein
+    assert chart_window(savings, None) == ("2026-02", False, False)
+    assert chart_window([], 6) == ("", False, False)

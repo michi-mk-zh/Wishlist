@@ -20,7 +20,7 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Geld zurücklegen:** Geld für einen bestimmten Wunsch sperren (+5 / +10 / +20 oder Betrag), grüner Balken pro Wunsch
 - **Teil bezahlen:** in Teilen bezahlen, z.B. eine Anzahlung oder jede Fahrlektion einzeln – zuerst aus dem Zurückgelegten, sonst aus dem freien Geld; am Schluss „Fertig – Rest frei“
 - **Wiederkehrende Einnahmen und Abos:** z.B. jede Woche Taschengeld oder jeden Monat das Handy-Abo – wird beim Start automatisch nachgetragen; dazu „Deine Abos kosten X CHF pro Monat = Y CHF pro Jahr“. Jeder Eintrag lässt sich **ändern** (z.B. mehr Lohn ab Februar), **pausieren** und wieder starten (ohne Nachtragen) oder **stoppen**
-- **Statistik im Kassenbuch:** Zeitraum wählbar (6 Monate · 12 Monate · Alles), gewählter Monat wird hervorgehoben, Klick auf einen Monat im Diagramm filtert die Tabelle, darüber eine Monatsübersicht (Einnahmen, Ausgaben, gespart, grösste Ausgabe, Vergleich mit dem Vormonat)
+- **Statistik im Kassenbuch:** Zeitraum wählbar (6 Monate · 12 Monate · Alles) mit „◀ Früher / Später ▶“ zum Blättern, gewählter Monat wird hervorgehoben, Klick auf einen Monat im Diagramm filtert die Tabelle, darüber eine Monatsübersicht (Einnahmen, Ausgaben, gespart, grösste Ausgabe, Vergleich mit dem Vormonat)
 - **Kategorien:** jede Ausgabe bekommt eine Kategorie (Essen, Ausgang, Kleider, Töff … oder eine eigene)
 - **Budget pro Kategorie:** z.B. Ausgang 150 CHF pro Monat, mit Balken, Warnung ab 80 % und „noch X CHF pro Tag“ bis Ende Monat
 - **Geld verliehen/geliehen:** wer dir etwas schuldet und wem du etwas schuldest, mit (Teil-)Rückzahlungen – zählt nicht als Ausgabe
@@ -88,7 +88,7 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-135 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+138 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
 Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten) und für Speichern, Laden, Backups und Export.
 
 ## Wishlist.exe bauen

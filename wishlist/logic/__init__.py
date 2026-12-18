@@ -26,6 +26,6 @@ from .recurring import (
     recurring_text, set_paused, subscription_costs,
 )
 from .ledger import (
-    add_saving, edit_saving, delete_saving, wish_of, MONTHS, month_name, monthly_totals, month_options,
+    add_months, chart_window, add_saving, edit_saving, delete_saving, wish_of, MONTHS, month_name, monthly_totals, month_options,
     month_overview, filter_savings, balance_by_month,
 )

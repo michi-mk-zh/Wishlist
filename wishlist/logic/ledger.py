@@ -188,9 +188,35 @@ def filter_savings(savings, kind="Alle", month="", text="", category=""):
     return result
 
 
-def balance_by_month(savings, count=6):
-    """Für das Diagramm: die letzten `count` Monate mit Einnahmen, Ausgaben und Kontostand am Monatsende.
+def add_months(key, count):
+    """Monate weiterzählen: add_months("2026-11", 3) -> "2027-02" (negativ = zurück)."""
+    year, month = (int(part) for part in key.split("-"))
+    total = year * 12 + (month - 1) + count
+    return f"{total // 12}-{total % 12 + 1:02d}"
 
+
+def chart_window(savings, count, end=""):
+    """Welche Monate zeigt das Diagramm? Gibt (end, kann_zurück, kann_vor) zurück.
+
+    end: letzter angezeigter Monat ("2026-10"); leer = Monat des neuesten Eintrags.
+    Man kann zurück, solange der erste Eintrag noch nicht im Bild ist, und vor bis zum neuesten Monat.
+    """
+    if not savings:
+        return "", False, False
+    newest = max(s.date for s in savings).strftime("%Y-%m")
+    oldest = min(s.date for s in savings).strftime("%Y-%m")
+    if count is None:
+        return newest, False, False
+    end = min(end or newest, newest)
+    earliest_end = min(add_months(oldest, count - 1), newest)   # weiter zurück wäre leer
+    end = max(end, earliest_end)
+    return end, end > earliest_end, end < newest
+
+
+def balance_by_month(savings, count=6, end=""):
+    """Für das Diagramm: `count` Monate bis und mit `end` mit Einnahmen, Ausgaben und Kontostand am Monatsende.
+
+    end: z.B. "2026-10"; leer = Monat des neuesten Eintrags.
     count=None: alle Monate vom ersten bis zum letzten Eintrag.
     Liste von Dictionaries, ältester Monat zuerst. Monate ohne Einträge zählen auch (mit 0).
     "key" ist z.B. "2026-12" – gleich wie beim Monatsfilter, darum kann man einen Balken anklicken.
@@ -201,6 +227,8 @@ def balance_by_month(savings, count=6):
     first = min(s.date for s in savings)
     months = []
     year, month = last.year, last.month
+    if end and count is not None:
+        year, month = (int(part) for part in end.split("-"))
     while True:
         months.append((year, month))
         if count is not None and len(months) >= count:
