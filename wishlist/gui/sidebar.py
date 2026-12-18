@@ -6,13 +6,15 @@ import customtkinter as ctk
 
 from ..logic import (
     add_category, add_item, add_recurring, add_saving, budget_status, delete_recurring, display_name,
-    EVERY, is_gift, parse_day, recurring_text, reserved_total, subscription_costs, to_number,
+    edit_recurring, EVERY, is_gift, parse_day, recurring_text, reserved_total, set_paused, subscription_costs,
+    to_number,
 )
 from ..storage import save_settings
+from .dialogs import RecurringDialog
 from .helpers import clear_entry, show_chf
 from .theme import (
-    BLUE_TEXT, GIFT_PANEL, GREEN, GREY_TEXT, HOVER, LINK, ORANGE, PANEL, PANEL_BORDER, RED, RED_TEXT,
-    ROW_ODD,
+    BLUE_TEXT, GIFT_PANEL, GREEN, GREY_TEXT, HOVER, LINK, NEUTRAL, NEUTRAL_HOVER, ORANGE, PANEL, PANEL_BORDER,
+    RED, RED_TEXT, ROW_ODD, TEXT,
 )
 from .widgets import make_icon
 
@@ -195,19 +197,32 @@ class SidebarMixin:
                          justify="left").pack(anchor="w", padx=4)
             return
         for entry in self.recurring:
-            row = ctk.CTkFrame(self.recurring_box, fg_color=ROW_ODD)
-            row.pack(fill="x", pady=2)
-            if entry.amount > 0:
+            box = ctk.CTkFrame(self.recurring_box, fg_color=ROW_ODD)
+            box.pack(fill="x", pady=3)
+            row = ctk.CTkFrame(box, fg_color="transparent")
+            row.pack(fill="x", padx=10, pady=(6, 0))
+            if entry.paused:
+                text, color = f"‖ {show_chf(entry.amount)}", GREY_TEXT   # pausiert: grau
+            elif entry.amount > 0:
                 text, color = f"↑ +{show_chf(entry.amount)}", GREEN
             else:
                 text, color = f"↓ {show_chf(entry.amount)}", ORANGE
             ctk.CTkLabel(row, text=text, text_color=color,
-                         font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(10, 6))
-            ctk.CTkLabel(row, text=recurring_text(entry), font=ctk.CTkFont(size=13), wraplength=200,
-                         justify="left", anchor="w").pack(side="left", fill="x", expand=True, pady=4)
-            ctk.CTkButton(row, text="×", width=32, height=32, fg_color="transparent", hover_color=HOVER,
-                          text_color=GREY_TEXT, command=lambda e=entry: self.on_delete_recurring(e)
-                          ).pack(side="right", padx=4)
+                         font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(0, 8))
+            ctk.CTkLabel(row, text=recurring_text(entry), font=ctk.CTkFont(size=13), wraplength=220,
+                         text_color=GREY_TEXT if entry.paused else TEXT,
+                         justify="left", anchor="w").pack(side="left", fill="x", expand=True)
+            # Beschriftete Knöpfe statt Symbolen: man sieht sofort, was passiert
+            buttons = ctk.CTkFrame(box, fg_color="transparent")
+            buttons.pack(fill="x", padx=10, pady=(4, 8))
+            small = dict(height=30, width=90, text_color=TEXT, fg_color=NEUTRAL, hover_color=NEUTRAL_HOVER,
+                         font=ctk.CTkFont(size=13))
+            ctk.CTkButton(buttons, text="Ändern …", command=lambda e=entry: RecurringDialog(self, e),
+                          **small).pack(side="left")
+            ctk.CTkButton(buttons, text="Weiter" if entry.paused else "Pausieren",
+                          command=lambda e=entry: self.on_pause_recurring(e), **small).pack(side="left", padx=6)
+            ctk.CTkButton(buttons, text="Stoppen", command=lambda e=entry: self.on_delete_recurring(e),
+                          **small).pack(side="left")
 
     def on_add_item(self):
         fields = {"Name": self.name_entry, "Preis": self.price_entry, "Datum": self.due_entry,
@@ -319,6 +334,23 @@ class SidebarMixin:
         self.done(before, message)
 
     def on_delete_recurring(self, entry):
+        """Stoppen = ganz entfernen. Was schon im Kassenbuch steht, bleibt."""
         before = self.snapshot()
         delete_recurring(self.recurring, entry.id)
-        self.done(before, f"{entry.source} wird nicht mehr automatisch eingetragen")
+        self.done(before, f"{entry.source} gestoppt – wird nicht mehr eingetragen")
+
+    def on_pause_recurring(self, entry):
+        """Pausieren oder weitermachen (beim Weitermachen wird nichts nachgetragen)."""
+        before = self.snapshot()
+        entry = set_paused(self.recurring, entry.id, not entry.paused)
+        if entry.paused:
+            self.done(before, f"{entry.source} pausiert")
+        else:
+            self.done(before, f"{entry.source} läuft wieder · nächste: {entry.next.strftime('%d.%m.%Y')}")
+
+    def save_recurring_edit(self, entry_id, amount, source, every, next_day, note, category):
+        """Wird vom Fenster "Wiederkehrend ändern" aufgerufen. Fehler gehen als ValueError zurück."""
+        before = self.snapshot()
+        entry = edit_recurring(self.recurring, entry_id, amount, source, every, next_day, note, category)
+        self.done(before, f"{entry.source} geändert · ab {entry.next.strftime('%d.%m.%Y')}: "
+                          f"{show_chf(entry.amount)} CHF {EVERY[entry.every]}")

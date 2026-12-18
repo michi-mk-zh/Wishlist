@@ -19,7 +19,7 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Übersicht:** Kontostand, offene Wünsche, was noch fehlt, Fortschrittsbalken
 - **Geld zurücklegen:** Geld für einen bestimmten Wunsch sperren (+5 / +10 / +20 oder Betrag), grüner Balken pro Wunsch
 - **Teil bezahlen:** in Teilen bezahlen, z.B. eine Anzahlung oder jede Fahrlektion einzeln – zuerst aus dem Zurückgelegten, sonst aus dem freien Geld; am Schluss „Fertig – Rest frei“
-- **Wiederkehrende Einnahmen und Abos:** z.B. jede Woche Taschengeld oder jeden Monat das Handy-Abo – wird beim Start automatisch nachgetragen; dazu „Deine Abos kosten X CHF pro Monat = Y CHF pro Jahr“
+- **Wiederkehrende Einnahmen und Abos:** z.B. jede Woche Taschengeld oder jeden Monat das Handy-Abo – wird beim Start automatisch nachgetragen; dazu „Deine Abos kosten X CHF pro Monat = Y CHF pro Jahr“. Jeder Eintrag lässt sich **ändern** (z.B. mehr Lohn ab Februar), **pausieren** und wieder starten (ohne Nachtragen) oder **stoppen**
 - **Kategorien:** jede Ausgabe bekommt eine Kategorie (Essen, Ausgang, Kleider, Töff … oder eine eigene)
 - **Budget pro Kategorie:** z.B. Ausgang 150 CHF pro Monat, mit Balken, Warnung ab 80 % und „noch X CHF pro Tag“ bis Ende Monat
 - **Geld verliehen/geliehen:** wer dir etwas schuldet und wem du etwas schuldest, mit (Teil-)Rückzahlungen – zählt nicht als Ausgabe
@@ -73,7 +73,7 @@ Alles liegt im Ordner `.wishlist` im Benutzerverzeichnis (unter Windows z.B. `C:
 | --- | --- |
 | `items.csv` | die Wünsche: Name, Preis, Priorität, gekauft (am), Notiz, für wen, bis wann, Link, zurückgelegt, bezahlt, geschätzt |
 | `savings.csv` | das Kassenbuch: Datum, Betrag (+ Einnahme / − Ausgabe), Quelle, Notiz, Kategorie, automatisch eingetragen |
-| `recurring.csv` | Wiederkehrendes: Betrag (+ Einnahme / − Abo), Quelle, jede Woche / jeden Monat, nächstes Datum, Kategorie |
+| `recurring.csv` | Wiederkehrendes: Betrag (+ Einnahme / − Abo), Quelle, jede Woche / jeden Monat, nächstes Datum, Kategorie, pausiert |
 | `loans.csv` | verliehenes und geliehenes Geld: Person, Betrag, Datum, schon zurückbezahlt |
 | `settings.json` | Einstellungen (hell oder dunkel) und die Budgets pro Kategorie |
 | `backup/` | die letzten 10 Backups, ein Ordner pro Start |
@@ -87,7 +87,7 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-118 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+130 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
 Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten) und für Speichern, Laden, Backups und Export.
 
 ## Wishlist.exe bauen

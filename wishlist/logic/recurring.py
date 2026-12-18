@@ -4,7 +4,7 @@ import calendar
 from datetime import date, timedelta
 
 from ..models import Recurring, Saving
-from .checks import to_number, check_text
+from .checks import check_text, parse_due, to_number
 
 
 EVERY = {"week": "jede Woche", "month": "jeden Monat"}
@@ -41,6 +41,51 @@ def add_recurring(recurring, amount, source, every, note="", start=None, categor
     return entry
 
 
+def find_recurring(recurring, recurring_id):
+    """Den wiederkehrenden Eintrag mit dieser id suchen."""
+    for entry in recurring:
+        if entry.id == recurring_id:
+            return entry
+    raise ValueError("Diesen wiederkehrenden Eintrag gibt es nicht mehr.")
+
+
+def edit_recurring(recurring, recurring_id, amount, source, every, next_day, note="", category="", today=None):
+    """Betrag, Quelle, Rhythmus, nächstes Datum, Notiz und Kategorie ändern.
+
+    Gilt nur für die Zukunft: Was schon im Kassenbuch steht, bleibt wie es war.
+    """
+    entry = find_recurring(recurring, recurring_id)
+    amount = to_number(amount, "Betrag")
+    if amount == 0:
+        raise ValueError("Betrag darf nicht 0 sein.")
+    if every not in EVERY:
+        raise ValueError("every muss 'week' oder 'month' sein.")
+    source = check_text(source, "Quelle")
+    day = parse_due(next_day)
+    if day is None:
+        raise ValueError("Datum: Wann soll es das nächste Mal eingetragen werden?")
+    if day <= (today or date.today()):
+        # Sonst würde es sofort (evtl. mehrmals) nachgetragen
+        raise ValueError("Datum: Das nächste Mal muss nach heute sein.")
+    entry.amount, entry.source, entry.every, entry.next = amount, source, every, day
+    entry.note, entry.category = str(note).strip(), str(category).strip()
+    return entry
+
+
+def set_paused(recurring, recurring_id, paused, today=None):
+    """Pausieren oder wieder starten.
+
+    Beim Weitermachen wird nichts nachgetragen: "next" springt auf das erste Datum ab heute.
+    """
+    entry = find_recurring(recurring, recurring_id)
+    entry.paused = paused
+    if not paused:
+        today = today or date.today()
+        while entry.next <= today:
+            entry.next = next_date(entry.next, entry.every)
+    return entry
+
+
 def delete_recurring(recurring, recurring_id):
     """Entfernt eine wiederkehrende Einnahme (bereits eingetragene Zahlungen bleiben)."""
     for entry in recurring:
@@ -58,6 +103,8 @@ def apply_recurring(recurring, savings, today=None):
     today = today or date.today()
     added = []
     for entry in recurring:
+        if entry.paused:
+            continue
         while entry.next <= today:
             # Auch Abos werden eingetragen, wenn wenig Geld da ist – die Firma bucht ja trotzdem ab.
             saving = Saving(entry.next, entry.amount, entry.source, entry.note, auto=True, category=entry.category)
@@ -70,6 +117,8 @@ def apply_recurring(recurring, savings, today=None):
 
 def recurring_text(entry):
     """z.B. "Taschengeld · jede Woche · nächste: 23.12.2026"."""
+    if entry.paused:
+        return f"{entry.source} · {EVERY[entry.every]} · pausiert"
     return f"{entry.source} · {EVERY[entry.every]} · nächste: {entry.next.strftime('%d.%m.%Y')}"
 
 
@@ -80,7 +129,7 @@ def subscription_costs(recurring):
     """
     yearly = 0.0
     for entry in recurring:
-        if entry.amount < 0:
+        if entry.amount < 0 and not entry.paused:
             times_per_year = 52 if entry.every == "week" else 12
             yearly += -entry.amount * times_per_year
     return round(yearly / 12, 2), round(yearly, 2)

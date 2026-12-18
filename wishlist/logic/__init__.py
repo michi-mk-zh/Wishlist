@@ -22,7 +22,8 @@ from .categories import (
     all_categories, spending_by_category, set_budget, days_left_in_month, budget_status, daily_allowance,
 )
 from .recurring import (
-    EVERY, next_date, add_recurring, delete_recurring, apply_recurring, recurring_text, subscription_costs,
+    EVERY, add_recurring, apply_recurring, delete_recurring, edit_recurring, find_recurring, next_date,
+    recurring_text, set_paused, subscription_costs,
 )
 from .ledger import (
     add_saving, edit_saving, delete_saving, wish_of, MONTHS, month_name, monthly_totals, month_options,

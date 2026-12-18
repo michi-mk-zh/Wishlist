@@ -122,8 +122,9 @@ class Recurring:
     next: date        # wann sie das nächste Mal eingetragen wird
     note: str = ""
     category: str = ""
+    paused: bool = False   # pausiert = wird im Moment nicht eingetragen
 
-    FIELDS = ["id", "amount", "source", "every", "next", "note", "category"]
+    FIELDS = ["id", "amount", "source", "every", "next", "note", "category", "paused"]
 
     @classmethod
     def from_row(cls, row):
@@ -135,6 +136,7 @@ class Recurring:
             next=date.fromisoformat(row["next"]),
             note=row.get("note") or "",
             category=row.get("category") or "",
+            paused=row.get("paused") == "yes",   # alte Dateien ohne Spalte: nicht pausiert
         )
 
     def to_row(self):
@@ -146,6 +148,7 @@ class Recurring:
             "next": self.next.isoformat(),
             "note": self.note,
             "category": self.category,
+            "paused": "yes" if self.paused else "no",
         }
 
 

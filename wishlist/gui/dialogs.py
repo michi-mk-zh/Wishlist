@@ -275,3 +275,59 @@ class EditDialog(Dialog):
                     self.app.show_field_error(entry, str(error))
             return
         self.destroy()
+
+
+class RecurringDialog(Dialog):
+    """Fenster zum Ändern einer wiederkehrenden Einnahme oder Ausgabe (z.B. mehr Lohn, neuer Abo-Preis)."""
+
+    def __init__(self, app, entry):
+        super().__init__(app, "Wiederkehrend ändern", "400x660")
+        self.entry_id = entry.id
+        self.info("Gilt ab dem nächsten Mal. Was schon im Kassenbuch steht, bleibt so.")
+
+        ctk.CTkLabel(self, text="Art", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
+        self.type_switch = ctk.CTkSegmentedButton(self, values=["Einnahme", "Ausgabe"])
+        self.type_switch.set("Einnahme" if entry.amount > 0 else "Ausgabe")
+        self.type_switch.pack(fill="x", padx=10)
+        self.amount_entry = app.make_field(self, "Betrag (CHF)", "z.B. 25")
+        self.amount_entry.insert(0, f"{abs(entry.amount):.2f}")
+        self.source_entry = app.make_field(self, "Quelle", "z.B. Lohn")
+        self.source_entry.insert(0, entry.source)
+        ctk.CTkLabel(self, text="Wie oft?", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
+        self.every_switch = ctk.CTkSegmentedButton(self, values=["Jede Woche", "Jeden Monat"])
+        self.every_switch.set("Jede Woche" if entry.every == "week" else "Jeden Monat")
+        self.every_switch.pack(fill="x", padx=10)
+        self.next_entry = app.make_field(self, "Nächstes Mal am", "TT.MM.JJJJ")
+        self.next_entry.insert(0, entry.next.strftime("%d.%m.%Y"))
+        self.note_entry = app.make_field(self, "Notiz (optional)", "")
+        self.note_entry.insert(0, entry.note)
+        ctk.CTkLabel(self, text="Kategorie", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
+        self.category_combo = ctk.CTkComboBox(self, values=app.categories, height=36)
+        self.category_combo.set(entry.category)
+        self.category_combo.pack(fill="x", padx=10)
+
+        self.add_buttons("Speichern", self.on_save)
+        for field in (self.amount_entry, self.source_entry, self.next_entry, self.note_entry):
+            field.bind("<Return>", lambda event: self.on_save())
+
+    def on_save(self):
+        fields = {"Betrag": self.amount_entry, "Quelle": self.source_entry, "Datum": self.next_entry}
+        for field in fields.values():
+            self.app.clear_field_error(field)
+        try:
+            amount = to_number(self.amount_entry.get(), "Betrag")
+            if amount <= 0:
+                raise ValueError("Betrag muss grösser als 0 sein.")
+            if self.type_switch.get() == "Ausgabe":
+                amount = -amount
+            every = "week" if self.every_switch.get() == "Jede Woche" else "month"
+            self.app.save_recurring_edit(self.entry_id, amount, self.source_entry.get(), every,
+                                         self.next_entry.get(), self.note_entry.get(), self.category_combo.get())
+        except ValueError as error:
+            for start, field in fields.items():
+                if str(error).startswith(start):
+                    self.app.show_field_error(field, str(error))
+                    return
+            self.app.show_field_error(self.amount_entry, str(error))
+            return
+        self.destroy()
