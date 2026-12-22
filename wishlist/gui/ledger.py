@@ -247,6 +247,7 @@ class LedgerView(ctk.CTkFrame):
         self.entries.pack(side="left", fill="both", expand=True)
         self.entries.bind("<<TreeviewSelect>>", lambda event: self.update_button())
         self.entries.bind("<Double-Button-1>", lambda event: self.on_edit())
+        self.entries.bind("<Configure>", lambda event: self.after_idle(self.fit_columns), "+")   # Breite geändert
         self.shown = []   # die gerade angezeigten Einträge (für den Export)
         self.show_chart_state()   # Diagramm ein- oder ausgeklappt (wie zuletzt)
         self.apply_theme()
@@ -756,17 +757,38 @@ class LedgerView(ctk.CTkFrame):
 
     def update_columns(self):
         """Welche Spalten wie breit zu sehen sind: "Konto" nur bei mehreren Konten, "Art" nicht bei schmal."""
-        scale = ctk.ScalingTracker.get_widget_scaling(self)
         hidden = set()
         if len(self.app.accounts) < 2:
             hidden.add("account")
         if self.narrow:
             hidden.add("kind")
+        self.shown_columns = [key for key, *rest in self.COLUMNS if key not in hidden]
+        self.entries.configure(displaycolumns=self.shown_columns)
+        self.fit_columns()
+
+    def fit_columns(self, event=None):
+        """Spalten so breit machen, dass die Tabelle genau ausgefüllt ist.
+
+        Die Grundbreiten stehen in COLUMNS (bzw. NARROW_WIDTHS); was übrig bleibt, bekommen "Quelle"
+        und "Notiz". Tk macht das von sich aus nicht zuverlässig, z.B. nach dem Maximieren des Fensters –
+        dann blieb die Tabelle schmal und rechts war eine leere Fläche.
+        """
+        scale = ctk.ScalingTracker.get_widget_scaling(self)
+        shown = getattr(self, "shown_columns", [key for key, *rest in self.COLUMNS])
+        widths, stretchy = {}, []
         for key, text, anchor, width, stretch in self.COLUMNS:
             if self.narrow:
                 width = self.NARROW_WIDTHS.get(key, width)
-            self.entries.column(key, width=int(width * scale))
-        self.entries.configure(displaycolumns=[key for key, *rest in self.COLUMNS if key not in hidden])
+            widths[key] = int(width * scale)
+            if stretch and key in shown:
+                stretchy.append(key)
+        extra = self.entries.winfo_width() - 4 - sum(widths[key] for key in shown)
+        if extra > 0 and stretchy:
+            for key in stretchy:
+                widths[key] += extra // len(stretchy)
+        for key, width in widths.items():
+            if int(self.entries.column(key, "width")) != width:
+                self.entries.column(key, width=width)
 
     def fill_cards(self):
         """Karten oben: "Alle Konten" + eine pro aktivem Konto, mit Stand. Die gewählte ist blau umrandet."""
