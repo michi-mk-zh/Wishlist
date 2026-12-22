@@ -11,8 +11,8 @@ import tkinter as tk
 
 import customtkinter as ctk
 
-from .theme import (BADGE, BLUE_TEXT, BOUGHT_TEXT, GIFT_BG, GREEN, GREY_TEXT, HEADER, HEADER_HOVER, LINK,
-                    PAID_BAR, PAID_TEXT, PANEL, ROW_EVEN, ROW_ODD, ROW_SELECTED, STATUS_BOUGHT, STATUS_MISSING, STATUS_OK, TEXT)
+from .theme import (BADGE, BAR_TRACK, BLUE_TEXT, BOUGHT_TEXT, GIFT_BG, GREEN, GREY_TEXT, HEADER, HEADER_HOVER, LINK,
+                    PAID_BAR, PANEL, ROW_EVEN, ROW_ODD, ROW_SELECTED, STATUS_BOUGHT, STATUS_MISSING, STATUS_OK, TEXT)
 
 STATUS_COLORS = {"ok": STATUS_OK, "missing": STATUS_MISSING, "bought": STATUS_BOUGHT}
 
@@ -23,6 +23,18 @@ COLUMNS = [
     ("price", "Preis (CHF)", 120, "e"),
     ("status", "Status", 150, "e"),
 ]
+# Enge Liste (weniger als TIGHT_WIDTH breit): Preis und Status stehen untereinander in einer Spalte
+TIGHT_COLUMNS = [
+    ("priority", "Prio", 52, "center"),
+    ("name", "Wunsch", None, "w"),
+    ("price", "Preis · Status", 140, "e"),
+]
+TIGHT_WIDTH = 660
+
+
+def shorten(text, limit):
+    """Zu lange Texte mit … kürzen (z.B. lange Namen im Geschenk-Abzeichen)."""
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
 class ItemList(ctk.CTkFrame):
@@ -41,6 +53,9 @@ class ItemList(ctk.CTkFrame):
         self.order = []                 # iids in der angezeigten Reihenfolge
         self.selected = None
         self.sort_key = "priority"
+        self.compact = False            # True = niedrigere Zeilen (bei niedrigem Fenster, siehe layout.py)
+        self.tight = False              # True = enge Liste: Preis und Status in einer Spalte
+        self.last_rows = None           # die zuletzt gezeigten Zeilen (zum Neu-Bauen bei anderer Breite)
 
         # --- Kopfzeile ---
         self.header = ctk.CTkFrame(self, fg_color=HEADER, corner_radius=6)
@@ -66,11 +81,39 @@ class ItemList(ctk.CTkFrame):
         self.body = ctk.CTkScrollableFrame(self, fg_color=PANEL, corner_radius=0)
         self.body.pack(fill="both", expand=True, pady=(4, 0))
         self.empty_label = ctk.CTkLabel(self.body, text="", text_color=GREY_TEXT, justify="center")
+        # Breite geändert -> enge oder normale Spalten?
+        tk.Misc.bind(self, "<Configure>", self.on_resize, "+")   # tk.Misc: den Rahmen selbst, nicht seine Leinwand
+
+    def on_resize(self, event):
+        if event.widget is not self:
+            return
+        scale = ctk.ScalingTracker.get_widget_scaling(self)
+        tight = event.width / scale < TIGHT_WIDTH
+        if tight != self.tight:
+            self.tight = tight
+            self.after_idle(self.relayout)
+
+    def relayout(self):
+        """Spalten umstellen (normal <-> eng) und die Zeilen neu bauen."""
+        for column in range(len(COLUMNS)):   # alte Spalten-Einstellungen weg
+            self.header.grid_columnconfigure(column, minsize=0, weight=0)
+        self.setup_columns(self.header)
+        status, title = self.header_buttons["status"]
+        if self.tight:
+            status.grid_remove()
+            self.header_buttons["price"][0].configure(text="Preis · Status")
+            self.header_buttons["price"] = (self.header_buttons["price"][0], "Preis · Status")
+        else:
+            status.grid()
+            self.header_buttons["price"] = (self.header_buttons["price"][0], "Preis (CHF)")
+        self.set_sort(self.sort_key)
+        if self.last_rows is not None:
+            self.set_rows(*self.last_rows)
 
     def setup_columns(self, frame):
         """Gleiche Spaltenbreiten in Kopfzeile und Zeilen, damit alles schön untereinander steht."""
         scale = ctk.ScalingTracker.get_widget_scaling(self)
-        for column, (key, title, width, anchor) in enumerate(COLUMNS):
+        for column, (key, title, width, anchor) in enumerate(TIGHT_COLUMNS if self.tight else COLUMNS):
             if width is None:
                 frame.grid_columnconfigure(column, weight=1)
             else:
@@ -87,8 +130,12 @@ class ItemList(ctk.CTkFrame):
 
     def set_rows(self, rows, empty_text):
         """Baut alle Zeilen neu. rows: Liste von Dictionaries (siehe make_row)."""
+        self.last_rows = (rows, empty_text)
         for row in self.rows.values():
             row.destroy()
+        for header in getattr(self, "group_headers", []):
+            header.destroy()
+        self.group_headers = []
         self.rows = {}
         self.order = []
 
@@ -98,10 +145,16 @@ class ItemList(ctk.CTkFrame):
         else:
             self.empty_label.pack_forget()
 
-        for number, data in enumerate(rows):
+        number = 0
+        for data in rows:
+            if data.get("group"):            # Überschrift einer Gruppe (Ansicht "Gruppiert")
+                self.group_headers.append(self.make_group_header(data))
+                number = 0
+                continue
             frame = self.make_row(data, ROW_ODD if number % 2 else ROW_EVEN)
             self.rows[data["iid"]] = frame
             self.order.append(data["iid"])
+            number += 1
 
         if self.selected not in self.rows:
             self.selected = None
@@ -112,6 +165,19 @@ class ItemList(ctk.CTkFrame):
         else:
             self.body._parent_canvas.yview_moveto(0)
 
+    def make_group_header(self, data):
+        """Überschrift einer Gruppe: ▾/▸ Name, rechts Summe und Anzahl. Klick klappt zu/auf."""
+        header = ctk.CTkFrame(self.body, fg_color=HEADER, corner_radius=6)
+        header.pack(fill="x", pady=(4, 1) if self.compact else (8, 2))
+        arrow = "▸" if data["collapsed"] else "▾"
+        ctk.CTkLabel(header, text=f"{arrow}  {data['title']}", anchor="w", height=30,
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(side="left", padx=10)
+        ctk.CTkLabel(header, text=data["summary"], anchor="e", height=30, text_color=GREY_TEXT,
+                     font=ctk.CTkFont(size=13)).pack(side="right", padx=12)
+        self.bind_all_children(header, "<Button-1>", lambda event: data["toggle"]())
+        header.configure(cursor="hand2")
+        return header
+
     def make_row(self, data, color):
         """Eine Zeile: Prio-Kästchen | Name (+ Geschenk, Notiz, Spar-Balken) | Preis | Status."""
         row = ctk.CTkFrame(self.body, fg_color=color, corner_radius=6)
@@ -119,14 +185,15 @@ class ItemList(ctk.CTkFrame):
         row.base_color = color
         self.setup_columns(row)
         text_color = BOUGHT_TEXT if data["bought"] else TEXT
+        compact = self.compact   # kompakt: weniger Rand, Notiz und Balken in derselben Zeile
 
         ctk.CTkLabel(row, text=str(data["priority"]), width=30, height=26, corner_radius=6,
                      fg_color=BADGE, text_color=text_color,
-                     font=ctk.CTkFont(size=13, weight="bold")).grid(row=0, column=0, pady=8)
+                     font=ctk.CTkFont(size=13, weight="bold")).grid(row=0, column=0, pady=4 if compact else 8)
 
         # Mittlere Spalte: mehrere Dinge untereinander
         middle = ctk.CTkFrame(row, fg_color="transparent")
-        middle.grid(row=0, column=1, sticky="w", padx=8, pady=6)
+        middle.grid(row=0, column=1, sticky="w", padx=8, pady=3 if compact else 6)
         top = ctk.CTkFrame(middle, fg_color="transparent")
         top.pack(anchor="w")
         ctk.CTkLabel(top, text=data["name"], text_color=text_color, height=22,
@@ -135,7 +202,7 @@ class ItemList(ctk.CTkFrame):
             ctk.CTkLabel(top, text=f" {data['category']} ", fg_color=BADGE, text_color=TEXT, corner_radius=8,
                          height=22, font=ctk.CTkFont(size=12)).pack(side="left", padx=(8, 0))
         if data["gift"]:
-            ctk.CTkLabel(top, text=" " + data["gift"], image=self.gift_icon, compound="left",
+            ctk.CTkLabel(top, text=" " + shorten(data["gift"], 16 if self.tight else 24), image=self.gift_icon, compound="left",
                          fg_color=GIFT_BG, text_color=BLUE_TEXT, corner_radius=8, height=22,
                          font=ctk.CTkFont(size=13)).pack(side="left", padx=(8, 0))
         link = None
@@ -143,25 +210,50 @@ class ItemList(ctk.CTkFrame):
             link = ctk.CTkLabel(top, text=" Produkt", image=self.link_icon, compound="left", text_color=LINK,
                                 height=22, cursor="hand2", font=ctk.CTkFont(size=13, underline=True))
             link.pack(side="left", padx=(8, 0))
+        line = None   # kompakt: Notiz und Balken teilen sich eine Zeile
         if data["note"]:
-            ctk.CTkLabel(middle, text=data["note"], text_color=GREY_TEXT, height=18,
-                         font=ctk.CTkFont(size=13)).pack(anchor="w")
-        for kind, share, text in data["bars"]:   # "paid" = bezahlt (blau), "saved" = zurückgelegt (grün)
-            bar_color, text_color_bar = (PAID_BAR, PAID_TEXT) if kind == "paid" else (GREEN, GREEN)
-            bar_row = ctk.CTkFrame(middle, fg_color="transparent")
-            bar_row.pack(anchor="w", pady=(4, 0))
-            bar = ctk.CTkProgressBar(bar_row, width=120, height=8, progress_color=bar_color)
-            bar.set(share)
-            bar.pack(side="left")
-            ctk.CTkLabel(bar_row, text=text, text_color=text_color_bar, height=16, anchor="w",
+            if compact and data["bars"] and len(data["note"]) <= 16:   # kurze Notiz: passt daneben
+                line = ctk.CTkFrame(middle, fg_color="transparent")
+                line.pack(anchor="w", pady=(2, 0))
+                ctk.CTkLabel(line, text=data["note"], text_color=GREY_TEXT, height=18,
+                             font=ctk.CTkFont(size=13)).pack(side="left", padx=(0, 12))
+            else:
+                ctk.CTkLabel(middle, text=data["note"], text_color=GREY_TEXT, height=18,
+                             font=ctk.CTkFont(size=13)).pack(anchor="w")
+        if data["bars"]:   # ein Balken: blau = bezahlt, grün = zurückgelegt
+            paid, saved, text = data["bars"]
+            bar_row = line
+            if bar_row is None:
+                bar_row = ctk.CTkFrame(middle, fg_color="transparent")
+                bar_row.pack(anchor="w", pady=(2 if compact else 4, 0))
+            track = ctk.CTkFrame(bar_row, width=110 if compact else 160, height=8, corner_radius=4,
+                                 fg_color=BAR_TRACK)
+            track.pack(side="left")
+            track.pack_propagate(False)
+            if paid > 0:
+                ctk.CTkFrame(track, height=8, corner_radius=4, fg_color=PAID_BAR).place(
+                    relx=0, rely=0, relwidth=paid, relheight=1)
+            if saved > 0:
+                ctk.CTkFrame(track, height=8, corner_radius=4, fg_color=GREEN).place(
+                    relx=paid, rely=0, relwidth=saved, relheight=1)
+            ctk.CTkLabel(bar_row, text=text, text_color=GREY_TEXT, height=16, anchor="w",
                          font=ctk.CTkFont(size=12)).pack(side="left", padx=(8, 0))
 
-        ctk.CTkLabel(row, text=data["price"], text_color=text_color, anchor="e",
-                     font=ctk.CTkFont(size=15)).grid(row=0, column=2, sticky="e", padx=4)
-        # Status als "Pille" mit Hintergrund, Symbol und Wort – nicht nur farbige Schrift
         background, color = STATUS_COLORS[data["status_kind"]]
-        ctk.CTkLabel(row, text=f"  {data['status']}  ", fg_color=background, text_color=color, corner_radius=10,
-                     height=26, font=ctk.CTkFont(size=14, weight="bold")).grid(row=0, column=3, sticky="e", padx=(4, 10))
+        if self.tight:   # eng: Preis oben, Status-Pille darunter – beides in der rechten Spalte
+            right = ctk.CTkFrame(row, fg_color="transparent")
+            right.grid(row=0, column=2, sticky="e", padx=(4, 10), pady=4)
+            ctk.CTkLabel(right, text=data["price"], text_color=text_color, anchor="e", height=22,
+                         font=ctk.CTkFont(size=15)).pack(anchor="e")
+            ctk.CTkLabel(right, text=f"  {data['status']}  ", fg_color=background, text_color=color,
+                         corner_radius=10, height=22, font=ctk.CTkFont(size=13, weight="bold")).pack(anchor="e")
+        else:
+            ctk.CTkLabel(row, text=data["price"], text_color=text_color, anchor="e",
+                         font=ctk.CTkFont(size=15)).grid(row=0, column=2, sticky="e", padx=4)
+            # Status als "Pille" mit Hintergrund, Symbol und Wort – nicht nur farbige Schrift
+            ctk.CTkLabel(row, text=f"  {data['status']}  ", fg_color=background, text_color=color,
+                         corner_radius=10, height=26, font=ctk.CTkFont(size=14, weight="bold")).grid(
+                row=0, column=3, sticky="e", padx=(4, 10))
 
         # Klick irgendwo in der Zeile = auswählen, Doppelklick = bearbeiten
         self.bind_all_children(row, "<Button-1>", lambda event, iid=data["iid"]: self.selection_set(iid))

@@ -227,6 +227,21 @@ def item_status(item, savings, items=()):
     return f"fehlt {chf(item.remaining() - money)}"
 
 
+def group_items(items):
+    """Wünsche nach Kategorie gruppieren (für die Ansicht "Gruppiert").
+
+    Gibt eine Liste von (Kategorie, Wünsche) zurück – Kategorien alphabetisch, "Ohne Kategorie" zuletzt.
+    Die Reihenfolge der Wünsche innerhalb einer Gruppe bleibt, wie sie war (also wie sortiert).
+    """
+    groups = {}
+    for item in items:
+        groups.setdefault(item.category.strip() or "Ohne Kategorie", []).append(item)
+    names = sorted((name for name in groups if name != "Ohne Kategorie"), key=str.lower)
+    if "Ohne Kategorie" in groups:
+        names.append("Ohne Kategorie")
+    return [(name, groups[name]) for name in names]
+
+
 def needs_transfer(item, items, savings, account_ids):
     """True, wenn das Geld zusammen reicht, aber kein Konto allein den Rest (ohne Zurückgelegtes) hat.
 

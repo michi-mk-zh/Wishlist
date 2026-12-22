@@ -30,17 +30,32 @@ class SidebarMixin:
     """
 
     def build_sidebar(self, parent):
-        """Zwei Tabs: Wunsch hinzufügen und Geld erfassen."""
+        """Rechte Seite: drei Tabs (Wunsch, Geld, Verliehen) – oder die Details des ausgewählten Wunsches.
+
+        "Kategorien und Budgets" ist ein eigenes Fenster (Menü ⚙ Einstellungen).
+        """
         self.tabs = ctk.CTkTabview(parent, width=360, fg_color=PANEL, border_width=1, border_color=PANEL_BORDER)
         self.tabs.pack(fill="y", expand=True)
-        # Kurze Namen, damit vier Tabs nebeneinander Platz haben
         add_tab = self.tabs.add("Wunsch")
         money_tab = self.tabs.add("Geld")
-        budget_tab = self.tabs.add("Kategorien")
         loans_tab = self.tabs.add("Verliehen")
+
+        # Kategorien-Fenster: einmal bauen und nur verstecken/zeigen (die Felder bleiben so erhalten)
+        self.categories_window = ctk.CTkToplevel(self)
+        self.categories_window.withdraw()
+        self.categories_window.title("Kategorien und Budgets")
+        self.categories_window.geometry("400x640")
+        self.categories_window.transient(self)
+        self.categories_window.protocol("WM_DELETE_WINDOW", self.categories_window.withdraw)
+        self.categories_window.bind("<Escape>", lambda event: self.categories_window.withdraw())
+        budget_tab = ctk.CTkFrame(self.categories_window, fg_color=PANEL)
+        budget_tab.pack(fill="both", expand=True)
 
         # --- Tab 1: Wunsch hinzufügen (scrollbar, falls das Fenster niedrig ist) ---
         # feste Farbe statt "transparent", sonst haben die Beschriftungen im hellen Modus schwarze Kästen
+        # Der Knopf "Hinzufügen" steht unten fest (nicht im Scrollbereich) – so ist er immer zu sehen
+        add_bar = ctk.CTkFrame(add_tab, fg_color=PANEL)
+        add_bar.pack(side="bottom", fill="x")
         form = ctk.CTkScrollableFrame(add_tab, fg_color=PANEL)
         form.pack(fill="both", expand=True)
         self.name_entry = self.make_field(form, "Name", "z.B. Fahrradkorb")
@@ -75,10 +90,11 @@ class SidebarMixin:
         self.for_entry = self.make_field(for_box, "Für wen?", "z.B. Mama", padx=(4, 2), wrap=150)
         self.due_entry = self.make_field(due_box, "Bis wann?", "TT.MM.JJJJ", padx=(2, 4), wrap=150)
 
-        ctk.CTkButton(form, text="Hinzufügen", command=self.on_add_item, height=40,
-                      image=make_icon("plus"), compound="left").pack(fill="x", padx=10, pady=(14, 2))
-        ctk.CTkLabel(form, text="Tipp: Enter drücken geht auch", text_color=GREY_TEXT,
-                     font=ctk.CTkFont(size=13)).pack(pady=(0, 6))
+        ctk.CTkFrame(form, height=6, fg_color="transparent").pack()   # etwas Luft unten im Formular
+        ctk.CTkButton(add_bar, text="Hinzufügen", command=self.on_add_item, height=40,
+                      image=make_icon("plus"), compound="left").pack(fill="x", padx=10, pady=(8, 2))
+        ctk.CTkLabel(add_bar, text="Tipp: Enter drücken geht auch", text_color=GREY_TEXT,
+                     font=ctk.CTkFont(size=13)).pack(pady=(0, 4))
 
         # Enter in einem dieser Felder = Wunsch hinzufügen
         for entry in (self.name_entry, self.price_entry, self.note_entry, self.link_entry,
@@ -86,6 +102,8 @@ class SidebarMixin:
             entry.bind("<Return>", lambda event: self.on_add_item())
 
         # --- Tab 2: Geld erfassen (auch scrollbar) ---
+        money_bar = ctk.CTkFrame(money_tab, fg_color=PANEL)   # "Eintragen" steht unten fest
+        money_bar.pack(side="bottom", fill="x")
         money = ctk.CTkScrollableFrame(money_tab, fg_color=PANEL)
         money.pack(fill="both", expand=True)
         self.money_type = ctk.CTkSegmentedButton(money, values=["Einnahme", "Ausgabe"], command=self.on_money_type)
@@ -104,7 +122,7 @@ class SidebarMixin:
         self.category_combo.pack(fill="x", padx=10)
         ctk.CTkButton(money, text="Eigene Kategorien anlegen →", height=24, fg_color="transparent",
                       text_color=LINK, hover_color=HOVER, anchor="w", font=ctk.CTkFont(size=13, underline=True),
-                      command=lambda: self.select_tab("Kategorien")).pack(anchor="w", padx=6)
+                      command=self.show_categories).pack(anchor="w", padx=6)
 
         self.amount_entry = self.make_field(money, "Betrag (CHF)", "z.B. 20")
         self.money_date_entry = self.make_field(money, "Datum", "TT.MM.JJJJ")
@@ -120,8 +138,8 @@ class SidebarMixin:
                                         justify="left", wraplength=320, anchor="w")
         self.repeat_hint.pack(fill="x", padx=10)
 
-        ctk.CTkButton(money, text="Eintragen", command=self.on_add_money, height=40,
-                      image=make_icon("plus"), compound="left").pack(fill="x", padx=10, pady=(10, 10))
+        ctk.CTkButton(money_bar, text="Eintragen", command=self.on_add_money, height=40,
+                      image=make_icon("plus"), compound="left").pack(fill="x", padx=10, pady=(8, 6))
 
         for entry in (self.amount_entry, self.money_date_entry, self.source_entry, self.money_note_entry):
             entry.bind("<Return>", lambda event: self.on_add_money())

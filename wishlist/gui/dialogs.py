@@ -471,3 +471,21 @@ class ChooseAccountDialog(Dialog):
             self.error.configure(text="⚠ " + str(error))
             return
         self.destroy()
+
+
+class InfoDialog(Dialog):
+    """Ein Fenster mit einem Text und "Schliessen" (z.B. die Tastenkürzel)."""
+
+    def __init__(self, app, title, text, font_size=13):
+        lines = text.count("\n") + 1
+        wide = font_size > 13
+        height = min(140 + int(font_size * 1.7) * lines, int(app.winfo_screenheight() * 0.85))
+        super().__init__(app, title, f"{620 if wide else 400}x{height}")
+        box = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=6, pady=(8, 0))
+        ctk.CTkLabel(box, text=text, justify="left", anchor="w", text_color=TEXT,
+                     font=ctk.CTkFont(family="Segoe UI" if wide else "Consolas", size=font_size)).pack(
+            fill="x", padx=10, pady=(6, 0))
+        buttons = ctk.CTkFrame(self, fg_color="transparent")
+        buttons.pack(fill="x", side="bottom", padx=10, pady=14)
+        ctk.CTkButton(buttons, text="Schliessen", command=self.destroy, height=40).pack(fill="x")

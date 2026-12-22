@@ -74,6 +74,11 @@ def _draw(name, color):
     elif name == "shield":
         draw.polygon([(32, 4), (56, 14), (52, 40), (32, 60), (12, 40), (8, 14)], outline=color, width=5)
         draw.line([(20, 32), (29, 41), (45, 23)], fill=color, width=6)
+    elif name == "gear":
+        draw.ellipse([(18, 18), (46, 46)], outline=color, width=6)              # Rad
+        for x1, y1, x2, y2 in ((32, 4, 32, 14), (32, 50, 32, 60), (4, 32, 14, 32), (50, 32, 60, 32),
+                               (12, 12, 19, 19), (45, 45, 52, 52), (12, 52, 19, 45), (45, 19, 52, 12)):
+            draw.line([(x1, y1), (x2, y2)], fill=color, width=7)               # Zähne
     elif name in ("eye", "eye_off"):
         draw.ellipse([(4, 16), (60, 48)], outline=color, width=5)                 # Auge
         draw.ellipse([(22, 22), (42, 42)], fill=color)                            # Pupille

@@ -43,12 +43,34 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Alte Daten:** beim ersten Start von v1.1 kommt alles automatisch auf das Konto „Mein Konto“
 - **Warnung beim Start**, wenn ein Konto im Minus ist (z.B. durch ein automatisches Abo)
 
+### Neue Aufteilung (neu in v1.1)
+- **Details rechts:** Wunsch anklicken → rechts stehen Preis, Bezahlt, Zurückgelegtes pro Konto, Zurücklegen, Teil bezahlen und Kaufen / Bearbeiten / Löschen (Esc oder × schliesst)
+- **Hinweise als Chips** oben (leistbar, Konto im Minus, automatisch eingetragen, bald fällige Geschenke) – Klick zeigt die Details
+- **⚙ Einstellungen:** Backup, hell/dunkel, Kategorien und Budgets, Papierkorb, Tastenkürzel
+- **Ein Balken pro Wunsch:** blau = bezahlt, grün = zurückgelegt
+- **„Gruppiert“:** Wünsche nach Kategorie mit Summe, Gruppen auf- und zuklappbar
+- **Konten-Karten im Kassenbuch:** Stand pro Konto, Klick filtert
+- **Export:** beim Export eines Kontos steht sein Name im Dateinamen; im Blatt „Wünsche“ das Zurückgelegte pro Konto
+- **„So funktioniert's“** im Menü ⚙ (beim allerersten Start auch als Chip)
+- **„Neue Version verfügbar“:** die App fragt beim Start bei GitHub nach (ohne Internet passiert nichts)
+- **Kleine Fenster:** die Ansicht passt sich an (siehe `wishlist/gui/layout.py`)
+  - *niedrig:* die drei Karten oben werden zu einer schmalen Zeile (Details beim „i“), Wunsch-Zeilen kompakter
+  - *schmal:* die Liste nimmt die ganze Breite ein; „+ Wunsch“ / „+ Geld“ oder ein Klick auf einen Wunsch
+    öffnen die Eingabe bzw. die Details als Schublade rechts (Esc oder „Schliessen“ macht sie zu).
+    Ist genug Platz, steht die Schublade neben der Liste, sonst darüber
+  - *enge Liste:* Preis und Status stehen untereinander, damit der Name Platz hat
+  - Chips („5 leistbar“ …) wandern bei niedrigem Fenster in die Titelzeile, wenn sie dort Platz haben
+  - „Hinzufügen“ und „Eintragen“ stehen immer unten fest; Hinweise oben schweben über dem Inhalt
+  - Kassenbuch: Diagramm ein-/ausklappbar (klappt sich bei zu wenig Platz selbst ein), bei schmalem Fenster
+    die Filter hinter „Filter ▾“ (mit Anzahl aktiver Filter)
+- Meldungen erscheinen unten in der Liste und verdecken keine Eingabefelder
+
 ### Sicher löschen (neu in v1.1)
 - **Nachfrage vor dem Löschen** eines Wunsches (auch bei der Taste Entf)
 - **Papierkorb:** gelöschte Wünsche bleiben 30 Tage und lassen sich wiederherstellen
 
 ### Kassenbuch
-- **Diagramm:** Einnahmen und Ausgaben der letzten 6 Monate als Balken, der Kontostand als Linie oder ein Kreisdiagramm „Wohin geht mein Geld?“ (Klick auf eine Kategorie zeigt die Einträge dazu)
+- **Diagramm:** Einnahmen und Ausgaben der letzten 6 Monate als Balken, der Kontostand als Linie oder „Wohin geht mein Geld?“ als Balken pro Kategorie mit Anteil und Budget (Klick auf eine Kategorie zeigt die Einträge dazu)
 - **Filter und Suche:** Einnahmen / Ausgaben, nach Monat, nach Kategorie, Suchfeld (z.B. „Papa“), mit Summe der angezeigten Einträge
 - **Einträge bearbeiten** (Doppelklick: Datum, Betrag, Quelle, Notiz, Kategorie) und **löschen** – bei Käufen und Teilzahlungen wird der Wunsch automatisch angepasst
 - **Datum frei wählbar** beim Eintragen (z.B. das Kino von gestern nachtragen)
@@ -110,7 +132,7 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-187 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+192 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
 Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten, mehrere Konten und Umbuchen)
 und für Speichern, Laden, Backups und Export.
 
@@ -121,7 +143,9 @@ pip install -r requirements.txt
 pyinstaller --noconfirm Wishlist.spec
 ```
 
-Danach liegt die App in `dist\Wishlist.exe`.
+Danach liegt die App im Ordner `dist\Wishlist\` (darin `Wishlist.exe` starten).
+Als Ordner startet sie viel schneller als eine einzelne Datei. Fürs Weitergeben den ganzen Ordner
+als ZIP verpacken (Rechtsklick → Senden an → ZIP-komprimierter Ordner).
 Windows Defender warnt beim ersten Start eventuell vor einem „unbekannten Herausgeber“ – das ist bei selbst gebauten Programmen normal.
 
 ## Projektstruktur
@@ -145,6 +169,7 @@ Wishlist/
 │   └── gui/               Oberfläche (CustomTkinter)
 │       ├── app.py         Hauptfenster: setzt die Teile zusammen (Kopfzeile, Karten, Rückgängig, Tasten)
 │       ├── wishes.py      Wunschliste und "Geld zurücklegen"
+│       ├── layout.py      Ansicht für kleine Fenster (schmale Zeile, Schublade)
 │       ├── sidebar.py     Tabs "Wunsch" und "Geld"
 │       ├── categories.py  Tab "Kategorien"
 │       ├── loans.py       Tab "Verliehen"

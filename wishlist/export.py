@@ -45,6 +45,24 @@ def export_csv(path, savings, names=None):
             writer.writerow(row)
 
 
+def reserves_text(item, names=None):
+    """Wo das Zurückgelegte liegt, z.B. "Kasse 1500.00 · Sparkonto 500.00" (leer, wenn nichts)."""
+    return " · ".join(f"{(names or {}).get(account, 'Mein Konto')} {amount:.2f}"
+                      for account, amount in item.reserves.items())
+
+
+def export_file_name(day, account_name=None, extension="xlsx"):
+    """Vorschlag für den Dateinamen: Wishlist_2026-12-22.xlsx oder Wishlist_Kasse_2026-12-22.xlsx.
+
+    Zeichen, die Windows in Dateinamen nicht mag (\\ / : * ? " < > |), werden zu "-".
+    """
+    name = "Wishlist"
+    if account_name:
+        safe = "".join("-" if char in '\\/:*?"<>|' else char for char in account_name.strip())
+        name += "_" + safe.replace(" ", "-")
+    return f"{name}_{day.isoformat()}.{extension}"
+
+
 def export_xlsx(path, savings, items, names=None):
     """Speichert eine Excel-Datei mit zwei Blättern: "Kassenbuch" und "Wünsche".
 
@@ -67,12 +85,13 @@ def export_xlsx(path, savings, items, names=None):
 
     wishes = workbook.create_sheet("Wünsche")
     wishes.append(["Prio", "Wunsch", "Kategorie", "Preis (CHF)", "geschätzt", "Bezahlt", "Zurückgelegt",
-                   "Für wen", "Status", "Notiz", "Link"])
+                   "Zurückgelegt auf", "Für wen", "Status", "Notiz", "Link"])
     for item in sorted(items, key=lambda item: (item.bought, item.priority)):
         wishes.append([item.priority, item.name, item.category, item.price, "ca." if item.estimated else "",
-                       item.paid, item.reserved, item.for_whom, "gekauft" if item.bought else "offen",
-                       item.note, item.link])
-    format_sheet(wishes, [6, 24, 14, 12, 10, 12, 13, 12, 10, 26, 30], money_column=(4, 6, 7), bold_rows=(1,))
+                       item.paid, item.reserved, reserves_text(item, names), item.for_whom,
+                       "gekauft" if item.bought else "offen", item.note, item.link])
+    format_sheet(wishes, [6, 24, 14, 12, 10, 12, 13, 30, 12, 10, 26, 30], money_column=(4, 6, 7),
+                 bold_rows=(1,))
     for row in wishes.iter_rows(min_row=1, max_row=1):
         for cell in row:
             cell.font = Font(bold=True)

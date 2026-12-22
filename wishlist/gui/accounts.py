@@ -153,7 +153,8 @@ class AccountsView(ctk.CTkFrame):
         self.app = app
 
         # Rechts: Umbuchen und neues Konto (zuerst packen, damit es immer Platz hat)
-        right = ctk.CTkScrollableFrame(self, width=340, fg_color=PANEL)
+        self.narrow = False   # schmales Fenster: rechte Spalte schmaler, Karten zweizeilig
+        right = self.right = ctk.CTkScrollableFrame(self, width=340, fg_color=PANEL)
         right.pack(side="right", fill="y", padx=(0, 12), pady=12)
         self.build_transfer(right)
         self.build_new_account(right)
@@ -167,6 +168,14 @@ class AccountsView(ctk.CTkFrame):
         self.total_label.pack(side="right")
         self.list = ctk.CTkScrollableFrame(left, fg_color="transparent")
         self.list.pack(fill="both", expand=True, pady=(8, 0))
+
+    def set_narrow(self, narrow):
+        """Schmales Fenster: rechte Spalte schmaler, Betrag und Knöpfe der Karten untereinander."""
+        if narrow == self.narrow:
+            return
+        self.narrow = narrow
+        self.right.configure(width=310 if narrow else 340)
+        self.fill()
 
     # ---------- rechte Spalte ----------
 
@@ -286,7 +295,8 @@ class AccountsView(ctk.CTkFrame):
                 "Das Total bleibt gleich – nur die Verteilung ändert sich.")
         if single:
             text += "\n\nMit nur einem Konto sieht die App aus wie bisher: keine Konto-Auswahl."
-        ctk.CTkLabel(info, text=text, justify="left", anchor="w", wraplength=560).pack(fill="x", padx=14, pady=10)
+        ctk.CTkLabel(info, text=text, justify="left", anchor="w", wraplength=300 if self.narrow else 560).pack(
+            fill="x", padx=14, pady=10)
 
         many = has_many(app.accounts)
         if many:
@@ -316,8 +326,10 @@ class AccountsView(ctk.CTkFrame):
         top.pack(fill="x")
         ctk.CTkLabel(top, text=account.name, font=ctk.CTkFont(size=16, weight="bold")).pack(side="left")
         ctk.CTkLabel(top, text=f"  {KINDS[account.kind]}", text_color=GREY_TEXT).pack(side="left")
-        ctk.CTkLabel(top, text=f"{show_chf(row['balance'])} CHF", text_color=RED_TEXT if row["balance"] < 0 else TEXT,
-                     font=ctk.CTkFont(size=20, weight="bold")).pack(side="right")
+        amount = ctk.CTkLabel(body if self.narrow else top, text=f"{show_chf(row['balance'])} CHF",
+                              text_color=RED_TEXT if row["balance"] < 0 else TEXT,
+                              font=ctk.CTkFont(size=20, weight="bold"))
+        amount.pack(anchor="w") if self.narrow else amount.pack(side="right")   # schmal: eigene Zeile
         if row["balance"] < 0:
             detail = "⚠ im Minus – buch Geld hierher um oder trag eine Einnahme ein"
         elif row["reserved"]:
@@ -325,10 +337,15 @@ class AccountsView(ctk.CTkFrame):
                       f"{show_chf(row['free'])} frei")
         else:
             detail = "nichts zurückgelegt"
-        ctk.CTkLabel(body, text=detail, text_color=GREY_TEXT, anchor="w").pack(fill="x")
+        ctk.CTkLabel(body, text=detail, text_color=GREY_TEXT, anchor="w", justify="left",
+                     wraplength=290 if self.narrow else 0).pack(fill="x")
 
         buttons = ctk.CTkFrame(body, fg_color="transparent")
         buttons.pack(fill="x", pady=(6, 0))
+        more = buttons   # schmal: Art und Archivieren in einer zweiten Zeile
+        if self.narrow:
+            more = ctk.CTkFrame(body, fg_color="transparent")
+            more.pack(fill="x", pady=(6, 0))
         small = dict(height=30, text_color=TEXT, fg_color=NEUTRAL, hover_color=NEUTRAL_HOVER,
                      font=ctk.CTkFont(size=13))
         if not single:
@@ -336,12 +353,12 @@ class AccountsView(ctk.CTkFrame):
                           command=lambda: app.show_account_in_ledger(account.id), **small).pack(side="left")
         ctk.CTkButton(buttons, text="Umbenennen …", width=110,
                       command=lambda: RenameDialog(app, account), **small).pack(side="left", padx=6)
-        kind_menu = ctk.CTkOptionMenu(buttons, values=list(KINDS.values()), height=30, width=170,
+        kind_menu = ctk.CTkOptionMenu(more, values=list(KINDS.values()), height=30, width=170,
                                       command=lambda label: app.on_account_kind(
                                           account.id, next(k for k, v in KINDS.items() if v == label)))
         kind_menu.set(KINDS[account.kind])
         kind_menu.pack(side="left")
-        archive = ctk.CTkButton(buttons, text="Archivieren …", width=120, fg_color="transparent", border_width=1,
+        archive = ctk.CTkButton(more, text="Archivieren …", width=120, fg_color="transparent", border_width=1,
                                 border_color=RED_BORDER, text_color=RED_TEXT, hover_color=RED_HOVER, height=30,
                                 font=ctk.CTkFont(size=13), command=lambda: ArchiveDialog(app, account))
         archive.pack(side="right")

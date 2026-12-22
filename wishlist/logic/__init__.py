@@ -12,7 +12,7 @@ from .money import (
 from .wishes import (
     add_item, delete_item, mark_bought, unmark_bought, edit_item, search_items, sort_items, item_status,
     now_affordable, reserve, release, reserve_money, pay_part, pay_from_reserve, finish_item, bought_text,
-    pick_account, restore_item, delete_forever, empty_old_trash, needs_transfer, TRASH_DAYS,
+    pick_account, group_items, restore_item, delete_forever, empty_old_trash, needs_transfer, TRASH_DAYS,
 )
 from .gifts import is_gift, display_name, gift_text, due_gifts, days_text, price_text
 from .loans import (
@@ -35,3 +35,4 @@ from .accounts import (
     rename_account, set_account_kind, transfer, archive_account, restore_account, account_label,
     negative_accounts,
 )
+from .update import DOWNLOAD_URL, RELEASES_URL, is_newer, version_numbers
