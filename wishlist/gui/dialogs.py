@@ -2,7 +2,7 @@
 
 import customtkinter as ctk
 
-from ..logic import available_for, category_of, price_text, source_label, to_number
+from ..logic import active_accounts, available_for, category_of, is_linked, price_text, source_label, to_number
 from ..storage import backup_time, list_backups, make_backup, restore_backup
 from .helpers import open_folder, plural, set_enabled, show_chf
 from .theme import BORDER, GREY_TEXT, HOVER, NEUTRAL, NEUTRAL_HOVER, RED_BORDER, RED_HOVER, RED_TEXT, TEXT
@@ -44,31 +44,69 @@ class Dialog(ctk.CTkToplevel):
 
 
 class BuyDialog(Dialog):
-    """Fenster beim Kaufen eines Wunsches mit geschätztem Preis: Was hat er wirklich gekostet?"""
+    """Fenster beim Kaufen: Was hat es wirklich gekostet (bei "ca."-Preisen)? Von welchem Konto?
+
+    Kommt nur, wenn es etwas zu fragen gibt: geschätzter Preis oder mehrere Konten.
+    """
 
     def __init__(self, app, item):
-        super().__init__(app, "Echten Preis eingeben", "420x320")
+        many = app.multi()
+        accounts = active_accounts(app.accounts)
+        height = (300 if item.estimated else 150) + (60 + 40 * len(accounts) if many else 0)
+        super().__init__(app, "Kaufen", f"440x{height}")
         self.item_id = item.id
+        self.estimated = item.estimated
 
-        self.info(f"Wie viel hat {item.name} wirklich gekostet?", bold=True)
-        extra = f"\nSchon in Teilen bezahlt: {show_chf(item.paid)} CHF" if item.paid > 0 else ""
-        self.info(f"Geschätzt war: {price_text(item)} CHF{extra}\n"
-                  f"Dafür bereit: {show_chf(available_for(item, app.items, app.savings))} CHF\n"
-                  "Der echte Preis kommt ins Kassenbuch.")
+        if item.estimated:
+            self.info(f"Wie viel hat {item.name} wirklich gekostet?", bold=True)
+            extra = f"\nSchon in Teilen bezahlt: {show_chf(item.paid)} CHF" if item.paid > 0 else ""
+            self.info(f"Geschätzt war: {price_text(item)} CHF{extra}\n"
+                      f"Dafür bereit (alle Konten): {show_chf(available_for(item, app.items, app.savings))} CHF\n"
+                      "Der echte Preis kommt ins Kassenbuch.")
+            self.price_entry = app.make_field(self, "Echter Preis (CHF)", "")
+            self.price_entry.insert(0, f"{item.price:.2f}")
+            self.price_entry.bind("<Return>", lambda event: self.on_save())
+            self.after(200, lambda: self.price_entry.select_range(0, "end"))
+        else:
+            self.info(f"{item.name} kaufen ({show_chf(item.remaining())} CHF)", bold=True)
 
-        self.price_entry = app.make_field(self, "Echter Preis (CHF)", "")
-        self.price_entry.insert(0, f"{item.price:.2f}")
-        self.price_entry.bind("<Return>", lambda event: self.on_save())
-        self.after(200, lambda: self.price_entry.select_range(0, "end"))
-
+        # Konto wählen: ein Knopf pro Konto mit dem Geld, das dort für diesen Wunsch bereit ist
+        self.account = ctk.IntVar(value=accounts[0].id)
+        if many:
+            self.info("Von welchem Konto bezahlst du?")
+            enough = []
+            for account in accounts:
+                money = available_for(item, app.items, app.savings, account.id)
+                ok = item.estimated or money >= item.remaining() - 0.001
+                if ok:
+                    enough.append(account.id)
+                note = f"bereit: {show_chf(money)} CHF" + ("" if ok else "  ·  zu wenig")
+                button = ctk.CTkRadioButton(self, text=f"{account.name}   ({note})", variable=self.account,
+                                            value=account.id, state="normal" if ok else "disabled")
+                button.pack(anchor="w", padx=16, pady=(8, 0))
+            # Vorschlag: wo das Zurückgelegte liegt, sonst das erste Konto mit genug Geld
+            if item.account in enough:
+                self.account.set(item.account)
+            elif enough:
+                self.account.set(enough[0])
+            else:
+                self.info("Kein Konto hat allein genug. Buche zuerst unter „Konten“ Geld um.")
+        self.error = ctk.CTkLabel(self, text="", text_color=RED_TEXT, wraplength=400, justify="left", anchor="w")
+        self.error.pack(fill="x", padx=12, pady=(6, 0))
         self.add_buttons("Kauf bestätigen", self.on_save)
 
     def on_save(self):
-        self.app.clear_field_error(self.price_entry)
+        price = None
+        if self.estimated:
+            self.app.clear_field_error(self.price_entry)
+            price = self.price_entry.get()
         try:
-            self.app.buy(self.item_id, self.price_entry.get())
+            self.app.buy(self.item_id, price, self.account.get())
         except ValueError as error:
-            self.app.show_field_error(self.price_entry, str(error))
+            if self.estimated:
+                self.app.show_field_error(self.price_entry, str(error))
+            else:
+                self.error.configure(text="⚠ " + str(error))
             return
         self.destroy()
 
@@ -156,11 +194,11 @@ class EntryDialog(Dialog):
     """Fenster zum Bearbeiten eines Kassenbuch-Eintrags."""
 
     def __init__(self, app, index):
-        super().__init__(app, "Eintrag bearbeiten", "400x640")
+        super().__init__(app, "Eintrag bearbeiten", "400x710" if app.multi() else "400x640")
         self.index = index
         saving = app.savings[index]
-        # Käufe und Teilzahlungen gehören zu einem Wunsch: Betrag und Quelle bleiben fest
-        self.linked = saving.source in ("bought", "paid", "lent", "repaid", "borrowed", "payback")
+        # Käufe, Teilzahlungen, Verliehenes und Umbuchungen gehören zu etwas: Betrag und Quelle bleiben fest
+        self.linked = is_linked(saving)
 
         self.date_entry = app.make_field(self, "Datum", "TT.MM.JJJJ")
         self.date_entry.insert(0, saving.date.strftime("%d.%m.%Y"))
@@ -178,12 +216,19 @@ class EntryDialog(Dialog):
         self.category_combo = ctk.CTkComboBox(self, values=app.categories, height=36)
         self.category_combo.set(category_of(saving))
         self.category_combo.pack(fill="x", padx=10)
+        self.account_picker = account_picker(self, app, saving.account)
+        # Konto fest: bei verknüpften Einträgen und bei Einträgen eines archivierten Kontos
+        self.account_locked = self.linked or saving.account not in [a.id for a in active_accounts(app.accounts)]
+        if self.account_locked:
+            self.account_picker.menu.configure(state="disabled", values=[app.name_of(saving.account)])
+            self.account_picker.menu.set(app.name_of(saving.account))
 
         if self.linked:
             for widget in (self.type_switch, self.amount_entry, self.source_entry):
                 widget.configure(state="disabled")
-            ctk.CTkLabel(self, text="Dieser Eintrag gehört zu einem Wunsch oder zu verliehenem Geld: Betrag "
-                                    "und Quelle bleiben so. Ändern kannst du Datum, Notiz und Kategorie.",
+            ctk.CTkLabel(self, text="Dieser Eintrag gehört zu einem Wunsch, zu verliehenem Geld oder zu einer "
+                                    "Umbuchung: Betrag, Quelle und Konto bleiben so. Ändern kannst du Datum, "
+                                    "Notiz und Kategorie.",
                          text_color=GREY_TEXT, wraplength=370, justify="left", anchor="w",
                          font=ctk.CTkFont(size=13)).pack(fill="x", padx=10, pady=(10, 0))
 
@@ -204,7 +249,8 @@ class EntryDialog(Dialog):
                 if self.type_switch.get() == "Ausgabe":
                     amount = -amount
             new_index = self.app.edit_entry(self.index, self.date_entry.get(), amount, self.source_entry.get(),
-                                            self.note_entry.get(), self.category_combo.get())
+                                            self.note_entry.get(), self.category_combo.get(),
+                                            None if self.account_locked else self.account_picker.get())
         except ValueError as error:
             for start, entry in fields.items():
                 if str(error).startswith(start):
@@ -281,7 +327,7 @@ class RecurringDialog(Dialog):
     """Fenster zum Ändern einer wiederkehrenden Einnahme oder Ausgabe (z.B. mehr Lohn, neuer Abo-Preis)."""
 
     def __init__(self, app, entry):
-        super().__init__(app, "Wiederkehrend ändern", "400x660")
+        super().__init__(app, "Wiederkehrend ändern", "400x730" if app.multi() else "400x660")
         self.entry_id = entry.id
         self.info("Gilt ab dem nächsten Mal. Was schon im Kassenbuch steht, bleibt so.")
 
@@ -305,6 +351,7 @@ class RecurringDialog(Dialog):
         self.category_combo = ctk.CTkComboBox(self, values=app.categories, height=36)
         self.category_combo.set(entry.category)
         self.category_combo.pack(fill="x", padx=10)
+        self.account_picker = account_picker(self, app, entry.account)
 
         self.add_buttons("Speichern", self.on_save)
         for field in (self.amount_entry, self.source_entry, self.next_entry, self.note_entry):
@@ -322,7 +369,8 @@ class RecurringDialog(Dialog):
                 amount = -amount
             every = "week" if self.every_switch.get() == "Jede Woche" else "month"
             self.app.save_recurring_edit(self.entry_id, amount, self.source_entry.get(), every,
-                                         self.next_entry.get(), self.note_entry.get(), self.category_combo.get())
+                                         self.next_entry.get(), self.note_entry.get(), self.category_combo.get(),
+                                         self.account_picker.get())
         except ValueError as error:
             for start, field in fields.items():
                 if str(error).startswith(start):
@@ -331,3 +379,12 @@ class RecurringDialog(Dialog):
             self.app.show_field_error(self.amount_entry, str(error))
             return
         self.destroy()
+
+
+def account_picker(window, app, account_id):
+    """Konto-Auswahl in einem Fenster (nur sichtbar bei mehreren Konten). Zeigt account_id an."""
+    from .accounts import AccountPicker   # hier importieren: accounts.py braucht selbst dialogs.py
+    picker = AccountPicker(window, "Konto", dict(fill="x", padx=10, pady=(8, 0)))
+    picker.set_accounts(app.accounts)
+    picker.set_id(account_id)
+    return picker

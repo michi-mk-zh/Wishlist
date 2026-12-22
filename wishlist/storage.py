@@ -4,9 +4,9 @@ import os
 import shutil
 from datetime import datetime
 
-from .models import Item, Loan, Recurring, Saving
+from .models import Account, Item, Loan, Recurring, Saving
 
-DATA_FILES = ("items.csv", "savings.csv", "recurring.csv", "loans.csv", "settings.json")
+DATA_FILES = ("items.csv", "savings.csv", "recurring.csv", "loans.csv", "accounts.csv", "settings.json")
 
 
 class DataError(Exception):
@@ -86,6 +86,19 @@ def save_loans(path, loans):
 def load_recurring(path):
     """Liest recurring.csv (wiederkehrende Einnahmen)."""
     return load_objects(path, Recurring)
+
+
+def load_accounts(path):
+    """Liest accounts.csv. Gibt es die Datei noch nicht (Daten von vor v1.1), gibt es ein Konto "Mein Konto".
+
+    Alle alten Einträge haben Konto 1 – so gehört das ganze bisherige Geld automatisch zu diesem Konto.
+    """
+    accounts = load_objects(path, Account)
+    return accounts or [Account(id=1, name="Mein Konto", kind="bank")]
+
+
+def save_accounts(path, accounts):
+    save_rows(path, Account.FIELDS, [account.to_row() for account in accounts])
 
 
 def save_items(path, items):
@@ -193,6 +206,7 @@ def check_data(data_dir):
         load_savings(data_dir / "savings.csv")
         load_recurring(data_dir / "recurring.csv")
         load_loans(data_dir / "loans.csv")
+        load_accounts(data_dir / "accounts.csv")
     except (DataError, UnicodeDecodeError, csv.Error) as error:
         return str(error)
     return None

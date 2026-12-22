@@ -10,13 +10,14 @@ import customtkinter as ctk
 
 from ..export import export_csv, export_xlsx
 from ..logic import (
-    add_months, balance_by_month, category_of, chart_window, delete_saving, edit_saving, filter_savings, month_options, month_overview,
-    month_name, set_saving_category, source_label, spending_by_category,
+    account_label, add_months, balance, balance_by_month, category_of, chart_window, delete_saving, edit_saving,
+    filter_savings, is_internal, month_options, month_overview, month_name, only_account, set_saving_category,
+    source_label, spending_by_category, transfer_partner,
 )
 from .dialogs import EntryDialog
 from .helpers import HIDDEN, plural, set_enabled, show_chf
 from .theme import (
-    BORDER, CATEGORY_COLORS, EXPENSE_BAR, EXPENSE_ROWS, GREY_TEXT, HOVER, INCOME_BAR, INCOME_ROWS, LINK,
+    BLUE_TEXT, ROW_EVEN, ROW_ODD, BORDER, CATEGORY_COLORS, EXPENSE_BAR, EXPENSE_ROWS, GREY_TEXT, HOVER, INCOME_BAR, INCOME_ROWS, LINK,
     now, RED_BORDER, RED_HOVER, RED_TEXT, TEXT,
 )
 from .widgets import make_icon
@@ -35,10 +36,11 @@ class LedgerActionsMixin:
         self.remember_category(category.strip())
         self.done(before, f"Kategorie geändert: {category.strip()}")
 
-    def edit_entry(self, index, day, amount, source, note, category):
+    def edit_entry(self, index, day, amount, source, note, category, account=None):
         """Kassenbuch-Eintrag ändern (vom Bearbeiten-Fenster). Gibt die neue Stelle zurück."""
         before = self.snapshot()
-        new_index = edit_saving(self.items, self.savings, index, day, amount, source, note, category)
+        new_index = edit_saving(self.items, self.savings, index, day, amount, source, note, category,
+                                account=account, names=self.names())
         self.remember_category(category.strip())
         self.done(before, "Eintrag geändert")
         return new_index
@@ -51,12 +53,18 @@ class LedgerActionsMixin:
             filetypes=[("Excel-Datei", "*.xlsx"), ("CSV-Datei (für Excel)", "*.csv")])
         if not path:
             return   # Abbrechen gedrückt
-        shown = [saving for index, saving in self.ledger_view.shown]
+        indexes = {index for index, saving in self.ledger_view.shown}
+        if self.ledger_view.account is None:   # bei allen Konten: von Umbuchungen beide Hälften (Summe stimmt)
+            for index, saving in self.ledger_view.shown:
+                partner = transfer_partner(self.savings, saving)
+                if partner is not None:
+                    indexes.add(self.savings.index(partner))
+        shown = [self.savings[index] for index in sorted(indexes)]
         try:
             if path.lower().endswith(".csv"):
-                export_csv(path, shown)
+                export_csv(path, shown, self.names())
             else:
-                export_xlsx(path, shown, self.items)
+                export_xlsx(path, shown, self.items, self.names())
         except PermissionError:
             self.show_toast("Speichern ging nicht – ist die Datei vielleicht in Excel offen?", ok=False)
             return
@@ -69,7 +77,7 @@ class LedgerActionsMixin:
         """Löscht einen Kassenbuch-Eintrag. Wirft ValueError, wenn das nicht geht."""
         before = self.snapshot()
         saving = self.savings[index]
-        changed = delete_saving(self.items, self.savings, index, self.loans)
+        changed = delete_saving(self.items, self.savings, index, self.loans, self.names())
         sign = "+" if saving.amount > 0 else ""
         what = source_label(saving)
         message = f"Eintrag {sign}{show_chf(saving.amount)} CHF ({what}) gelöscht"
@@ -84,7 +92,8 @@ class LedgerView(ctk.CTkFrame):
     # (Schlüssel, Überschrift, Ausrichtung, Breite, darf breiter werden)
     RANGES = {"6 Monate": 6, "12 Monate": 12, "Alles": None}
 
-    COLUMNS = (("date", "Datum", "w", 100, False), ("kind", "Art", "w", 115, False),
+    COLUMNS = (("date", "Datum", "w", 100, False), ("account", "Konto", "w", 190, False),
+               ("kind", "Art", "w", 115, False),
                ("category", "Kategorie", "w", 130, False), ("source", "Quelle", "w", 160, True),
                ("note", "Notiz", "w", 200, True), ("amount", "Betrag (CHF)", "e", 130, False))
 
@@ -96,6 +105,8 @@ class LedgerView(ctk.CTkFrame):
         self.month = ""                 # "" = alle Monate, sonst z.B. "2026-12"
         self.month_keys = {"Alle Monate": ""}
         self.category = ""              # "" = alle Kategorien
+        self.account = None             # None = alle Konten, sonst die id eines Kontos
+        self.account_keys = {"Alle Konten": None}
         self.range = "6 Monate"         # Zeitraum der Diagramme "Balken" und "Kontostand"
         self.chart_months = []          # die gerade gezeichneten Monate (für den Klick auf einen Balken)
         self.chart_end = ""             # letzter Monat im Diagramm ("" = neuester); mit ◀ / ▶ blättern
@@ -150,6 +161,9 @@ class LedgerView(ctk.CTkFrame):
                                              command=self.on_kind)
         kind_switch.set(self.kind)
         kind_switch.pack(side="left")
+        # Konto-Filter: nur sichtbar, wenn es mehr als ein Konto gibt (auch archivierte zählen)
+        self.account_menu = ctk.CTkOptionMenu(filters, values=["Alle Konten"], command=self.on_account, width=150)
+        self.account_after = kind_switch
         self.month_menu = ctk.CTkOptionMenu(filters, values=["Alle Monate"], command=self.on_month, width=150)
         self.month_menu.pack(side="left", padx=(10, 0))
         self.category_menu = ctk.CTkOptionMenu(filters, values=["Alle Kategorien"], command=self.on_category,
@@ -188,7 +202,7 @@ class LedgerView(ctk.CTkFrame):
         box = ctk.CTkFrame(self, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=16, pady=(4, 0))
         # Betrag ganz rechts (wie in einem echten Kassenbuch) – so klebt er nicht an der Quelle
-        self.entries = ttk.Treeview(box, columns=("date", "kind", "category", "source", "note", "amount"),
+        self.entries = ttk.Treeview(box, columns=("date", "account", "kind", "category", "source", "note", "amount"),
                                     show="headings", selectmode="browse")
         for key, text, anchor, width, stretch in self.COLUMNS:
             self.entries.heading(key, text=text + ("  " if anchor == "e" else ""), anchor=anchor)
@@ -208,6 +222,9 @@ class LedgerView(ctk.CTkFrame):
         for number in (0, 1):
             self.entries.tag_configure(f"income{number}", background=now(INCOME_ROWS[number]), foreground=now(TEXT))
             self.entries.tag_configure(f"expense{number}", background=now(EXPENSE_ROWS[number]), foreground=now(TEXT))
+            # Umbuchungen und Startbeträge: neutral (keine echte Einnahme/Ausgabe), blaue Schrift
+            self.entries.tag_configure(f"internal{number}", background=now((ROW_EVEN, ROW_ODD)[number]),
+                                       foreground=now(BLUE_TEXT))
         self.draw_chart()
 
     # ---------- Diagramm ----------
@@ -231,8 +248,9 @@ class LedgerView(ctk.CTkFrame):
         scale = ctk.ScalingTracker.get_widget_scaling(self)
         width, height = canvas.winfo_width(), canvas.winfo_height()
         count = self.RANGES[self.range]
-        self.chart_end, can_back, can_forward = chart_window(self.app.savings, count, self.chart_end)
-        months = balance_by_month(self.app.savings, count, self.chart_end)
+        savings = only_account(self.app.savings, self.account)
+        self.chart_end, can_back, can_forward = chart_window(savings, count, self.chart_end)
+        months = balance_by_month(savings, count, self.chart_end)
         self.chart_months = months
         self.update_navigation(months, can_back, can_forward)
         if width < 50 or not months:
@@ -338,7 +356,7 @@ class LedgerView(ctk.CTkFrame):
         count = self.RANGES[self.range]
         if count is None:
             return
-        end = self.chart_end or chart_window(self.app.savings, count)[0]
+        end = self.chart_end or chart_window(only_account(self.app.savings, self.account), count)[0]
         self.chart_end = add_months(end, direction * count)
         self.draw_chart()
 
@@ -396,7 +414,7 @@ class LedgerView(ctk.CTkFrame):
         """
         canvas.delete("all")
         background = now(self.cget("fg_color"))
-        data = spending_by_category(self.app.savings, self.month)
+        data = spending_by_category(only_account(self.app.savings, self.account), self.month)
         title = "Ausgaben " + (next(n for n, k in self.month_keys.items() if k == self.month)
                                if self.month else "gesamt")
         canvas.create_text(4, 4, text=title, anchor="nw", fill=now(TEXT),
@@ -451,6 +469,12 @@ class LedgerView(ctk.CTkFrame):
         self.kind = kind
         self.fill_table()
 
+    def on_account(self, label):
+        self.account = self.account_keys.get(label)
+        self.chart_end = ""
+        self.draw_chart()
+        self.fill_table()
+
     def on_month(self, label):
         self.month = self.month_keys.get(label, "")
         self.show_month_in_chart()
@@ -468,8 +492,29 @@ class LedgerView(ctk.CTkFrame):
         self.draw_chart()
         self.fill_table()
 
+    def fill_accounts(self):
+        """Konto-Filter und Spalte "Konto" nur zeigen, wenn es mehr als ein Konto gibt."""
+        accounts = self.app.accounts
+        self.account_keys = {"Alle Konten": None}
+        for account in accounts:
+            label = account.name + (" (archiviert)" if account.archived else "")
+            self.account_keys[label] = account.id
+        if self.account not in self.account_keys.values():
+            self.account = None
+        self.account_menu.configure(values=list(self.account_keys))
+        self.account_menu.set(next(label for label, key in self.account_keys.items() if key == self.account))
+        columns = [key for key, *rest in self.COLUMNS]
+        if len(accounts) > 1:
+            if self.account_menu.winfo_manager() != "pack":
+                self.account_menu.pack(side="left", padx=(10, 0), after=self.account_after)
+            self.entries.configure(displaycolumns=columns)
+        else:
+            self.account_menu.pack_forget()
+            self.entries.configure(displaycolumns=[key for key in columns if key != "account"])
+
     def fill(self):
         """Alles neu: Monatsauswahl, Diagramm, Tabelle (das Hauptfenster ruft das nach jeder Änderung auf)."""
+        self.fill_accounts()
         self.month_keys = {"Alle Monate": ""}
         for key, name in month_options(self.app.savings):
             self.month_keys[name] = key
@@ -486,27 +531,42 @@ class LedgerView(ctk.CTkFrame):
         self.fill_table()
 
     def fill_table(self):
-        shown = filter_savings(self.app.savings, self.kind, self.month, self.search_entry.get(), self.category)
+        app = self.app
+        shown = filter_savings(app.savings, self.kind, self.month, self.search_entry.get(), self.category,
+                               self.account)
         self.shown = shown
+        names = app.names()
         self.entries.delete(*self.entries.get_children())
         # iid = Stelle in der Liste app.savings – so wissen wir beim Löschen, welcher Eintrag gemeint ist
         for number, (index, saving) in enumerate(reversed(shown)):
-            tags = (("income" if saving.amount > 0 else "expense") + str(number % 2),)
-            kind = "↑ Einnahme" if saving.amount > 0 else "↓ Ausgabe"
             sign = "+" if saving.amount > 0 else ""
+            amount = sign + show_chf(saving.amount)
+            if is_internal(saving):
+                tags = ("internal" + str(number % 2),)
+                kind = "⇄ Umbuchung" if saving.source == "transfer" else "• Startbetrag"
+                if saving.source == "transfer" and self.account is None:
+                    amount = "⇄ " + show_chf(abs(saving.amount))   # bei allen Konten ohne Vorzeichen
+            else:
+                tags = (("income" if saving.amount > 0 else "expense") + str(number % 2),)
+                kind = "↑ Einnahme" if saving.amount > 0 else "↓ Ausgabe"
             source = source_label(saving) + ("  ↻" if saving.auto else "")
+            account = account_label(app.savings, saving, names) if self.account is None else names.get(
+                saving.account, "?")
             self.entries.insert("", "end", iid=str(index), tags=tags, values=(
-                saving.date.strftime("%d.%m.%Y"), kind, category_of(saving) if saving.amount < 0 else "",
-                source, saving.note,
-                sign + show_chf(saving.amount) + "  "))   # 2 Leerzeichen Abstand zum Rand
+                saving.date.strftime("%d.%m.%Y"), account, kind,
+                category_of(saving) if saving.amount < 0 else "", source, saving.note,
+                amount + "  "))   # 2 Leerzeichen Abstand zum Rand
 
-        income = sum(s.amount for i, s in shown if s.amount > 0)
-        expense = sum(s.amount for i, s in shown if s.amount < 0)
+        real = [s for i, s in shown if not is_internal(s)]
+        income = sum(s.amount for s in real if s.amount > 0)
+        expense = sum(s.amount for s in real if s.amount < 0)
         total = income + expense
         count = plural(len(shown), "Eintrag", "Einträge")
-        self.summary.configure(text=f"Angezeigt: {count} · Einnahmen +{show_chf(income)} · Ausgaben "
-                                    f"{show_chf(expense)} · Saldo {'+' if total >= 0 else ''}{show_chf(total)}"
-                                    f"   (↻ = automatisch eingetragen)")
+        text = (f"Angezeigt: {count} · Einnahmen +{show_chf(income)} · Ausgaben "
+                f"{show_chf(expense)} · Saldo {'+' if total >= 0 else ''}{show_chf(total)}")
+        if self.account is not None:
+            text += f" · Stand {names.get(self.account, '?')}: {show_chf(balance(app.savings, self.account))} CHF"
+        self.summary.configure(text=text + "   (↻ = automatisch eingetragen)")
         self.update_overview()
         self.update_button()
 
@@ -515,7 +575,7 @@ class LedgerView(ctk.CTkFrame):
         if not self.app.savings:
             self.overview.configure(text="")
             return
-        info = month_overview(self.app.savings, self.month)
+        info = month_overview(self.app.savings, self.month, self.account)
         saved = info["saved"]
         parts = [f"Einnahmen +{show_chf(info['income'])}", f"Ausgaben {show_chf(info['expense'])}",
                  ("Gespart +" if saved >= 0 else "Mehr ausgegeben als eingenommen: ") + show_chf(abs(saved))]
@@ -538,12 +598,16 @@ class LedgerView(ctk.CTkFrame):
     def update_button(self):
         index = self.selected_index()
         set_enabled(self.delete_button, index is not None)
-        set_enabled(self.set_button, index is not None)
+        internal = index is not None and is_internal(self.app.savings[index])
+        set_enabled(self.set_button, index is not None and not internal)
         set_enabled(self.edit_button, index is not None)
         if index is not None:   # die jetzige Kategorie des Eintrags vorschlagen
             self.set_combo.set(category_of(self.app.savings[index]))
         if index is None:
             self.hint.configure(text="Eintrag anklicken: löschen oder rechts die Kategorie ändern",
+                                text_color=GREY_TEXT)
+        elif self.app.savings[index].source == "transfer":
+            self.hint.configure(text="Umbuchung löschen = beide Hälften weg, das Geld ist wieder auf dem alten Konto",
                                 text_color=GREY_TEXT)
         elif self.app.savings[index].source == "bought":
             self.hint.configure(text="Kauf löschen = der Wunsch ist danach wieder offen", text_color=GREY_TEXT)

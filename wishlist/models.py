@@ -19,10 +19,11 @@ class Item:
     bought_on: date | None = None  # wann gekauft
     paid: float = 0.0            # schon in Teilen bezahlt (z.B. Anzahlung, Fahrlektionen)
     category: str = ""           # z.B. "Töff" – Käufe und Teilzahlungen bekommen dann diese Kategorie
+    account: int = 0             # auf diesem Konto liegt das zurückgelegte Geld (0 = nichts zurückgelegt)
 
     # Die Spalten in items.csv (in dieser Reihenfolge)
     FIELDS = ["id", "item", "price", "priority", "bought", "note", "for", "reserved", "estimated", "due",
-              "link", "bought_on", "paid", "category"]
+              "link", "bought_on", "paid", "category", "reserve_account"]
 
     @classmethod
     def from_row(cls, row):
@@ -31,6 +32,9 @@ class Item:
         Die neuen Spalten holen wir mit .get(): So funktionieren auch alte CSV-Dateien,
         in denen es "for", "reserved" und "estimated" noch gar nicht gibt.
         """
+        reserved = float(row.get("reserved") or 0)
+        # Alte Dateien ohne Spalte: Zurückgelegtes liegt auf dem ersten Konto
+        account = int(row.get("reserve_account") or (1 if reserved > 0 else 0))
         return cls(
             id=int(row["id"]),
             name=row["item"],
@@ -39,13 +43,14 @@ class Item:
             bought=row["bought"] == "yes",
             note=row.get("note") or "",
             for_whom=row.get("for") or "",
-            reserved=float(row.get("reserved") or 0),
+            reserved=reserved,
             estimated=row.get("estimated") == "yes",
             due=date.fromisoformat(row["due"]) if row.get("due") else None,
             link=row.get("link") or "",
             bought_on=date.fromisoformat(row["bought_on"]) if row.get("bought_on") else None,
             paid=float(row.get("paid") or 0),
             category=row.get("category") or "",
+            account=account,
         )
 
     def to_row(self):
@@ -65,7 +70,13 @@ class Item:
             "bought_on": self.bought_on.isoformat() if self.bought_on else "",
             "paid": f"{self.paid:.2f}",
             "category": self.category,
+            "reserve_account": str(self.account) if self.account else "",
         }
+
+    def __post_init__(self):
+        # Zurückgelegtes Geld ohne Konto (alte Daten, Tests): liegt auf dem ersten Konto
+        if self.reserved > 0 and not self.account:
+            self.account = 1
 
     def remaining(self):
         """Was noch zu bezahlen ist: Preis minus das, was schon in Teilen bezahlt wurde."""
@@ -82,8 +93,9 @@ class Saving:
     auto: bool = False  # True = automatisch eingetragen (wiederkehrende Einnahme/Ausgabe)
     category: str = ""  # z.B. "Ausgang"
     ref: str = ""       # gehört zu etwas anderem, z.B. "loan:3" = zum verliehenen Geld Nr. 3
+    account: int = 1    # auf welchem Konto (alte Dateien ohne Spalte: das erste Konto)
 
-    FIELDS = ["date", "amount", "source", "note", "auto", "category", "ref"]
+    FIELDS = ["date", "amount", "source", "note", "auto", "category", "ref", "account"]
 
     @classmethod
     def from_row(cls, row):
@@ -96,6 +108,7 @@ class Saving:
             auto=row.get("auto") == "yes",
             category=row.get("category") or "",
             ref=row.get("ref") or "",
+            account=int(row.get("account") or 1),
         )
 
     def to_row(self):
@@ -108,6 +121,7 @@ class Saving:
             "auto": "yes" if self.auto else "no",
             "category": self.category,
             "ref": self.ref,
+            "account": str(self.account),
         }
 
 
@@ -123,8 +137,9 @@ class Recurring:
     note: str = ""
     category: str = ""
     paused: bool = False   # pausiert = wird im Moment nicht eingetragen
+    account: int = 1       # auf welches Konto es kommt bzw. von welchem es abgeht
 
-    FIELDS = ["id", "amount", "source", "every", "next", "note", "category", "paused"]
+    FIELDS = ["id", "amount", "source", "every", "next", "note", "category", "paused", "account"]
 
     @classmethod
     def from_row(cls, row):
@@ -137,6 +152,7 @@ class Recurring:
             note=row.get("note") or "",
             category=row.get("category") or "",
             paused=row.get("paused") == "yes",   # alte Dateien ohne Spalte: nicht pausiert
+            account=int(row.get("account") or 1),
         )
 
     def to_row(self):
@@ -149,6 +165,7 @@ class Recurring:
             "note": self.note,
             "category": self.category,
             "paused": "yes" if self.paused else "no",
+            "account": str(self.account),
         }
 
 
@@ -166,8 +183,9 @@ class Loan:
     date: date
     note: str = ""
     repaid: float = 0.0   # so viel ist schon zurückbezahlt
+    account: int = 1      # über welches Konto das Geld ging (Rückzahlungen kommen standardmässig dorthin)
 
-    FIELDS = ["id", "person", "amount", "kind", "date", "note", "repaid"]
+    FIELDS = ["id", "person", "amount", "kind", "date", "note", "repaid", "account"]
 
     def open_amount(self):
         """Was noch offen ist."""
@@ -183,6 +201,7 @@ class Loan:
             date=date.fromisoformat(row["date"]),
             note=row.get("note") or "",
             repaid=float(row.get("repaid") or 0),
+            account=int(row.get("account") or 1),
         )
 
     def to_row(self):
@@ -194,4 +213,36 @@ class Loan:
             "date": self.date.isoformat(),
             "note": self.note,
             "repaid": f"{self.repaid:.2f}",
+            "account": str(self.account),
+        }
+
+
+@dataclass
+class Account:
+    """Ein Konto aus accounts.csv, z.B. Bankkonto, Sparkonto oder Bargeld.
+
+    Der Kontostand steht nicht hier: Er ist die Summe aller Kassenbuch-Einträge mit diesem Konto.
+    """
+    id: int
+    name: str
+    kind: str = "bank"      # "bank", "spar", "bar" oder "andere" – bestimmt nur Farbe und Beschriftung
+    archived: bool = False  # archiviert = wird nicht mehr angezeigt, alte Einträge bleiben
+
+    FIELDS = ["id", "name", "kind", "archived"]
+
+    @classmethod
+    def from_row(cls, row):
+        return cls(
+            id=int(row["id"]),
+            name=row["name"],
+            kind=row.get("kind") or "bank",
+            archived=row.get("archived") == "yes",
+        )
+
+    def to_row(self):
+        return {
+            "id": str(self.id),
+            "name": self.name,
+            "kind": self.kind,
+            "archived": "yes" if self.archived else "no",
         }

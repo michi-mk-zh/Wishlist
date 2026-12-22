@@ -82,7 +82,8 @@ def test_export_csv_for_excel(tmp_path):
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f, delimiter=";"))
     assert rows[0][0] == "Datum"
-    assert rows[2] == ["10.12.2026", "Ausgabe", "Ausgang", "Kino", "", "-40.00"]
+    # Seit v1.1 mit Spalte "Konto" (ohne Namen: "Mein Konto")
+    assert rows[2] == ["10.12.2026", "Mein Konto", "Ausgabe", "Ausgang", "Kino", "", "-40.00"]
 
 
 def test_export_xlsx_two_sheets_with_sum(tmp_path):
@@ -93,6 +94,7 @@ def test_export_xlsx_two_sheets_with_sum(tmp_path):
     workbook = openpyxl.load_workbook(path)
     assert workbook.sheetnames == ["Kassenbuch", "Wünsche"]
     sheet = workbook["Kassenbuch"]
-    assert sheet["F3"].value == -40
-    assert sheet["F4"].value == "=SUM(F2:F3)"
+    assert sheet["G3"].value == -40
+    assert sheet["G4"].value == "=SUM(G2:G3)"
+    assert sheet["B3"].value == "Mein Konto"
     assert workbook["Wünsche"]["B2"].value == "Ninja"

@@ -5,6 +5,7 @@ from datetime import date
 import customtkinter as ctk
 
 from ..logic import lend_money, loan_totals, repay_loan, reserved_total
+from .accounts import AccountPicker
 from .helpers import clear_entry, show_chf
 from .theme import GREEN, GREY_TEXT, ORANGE, PANEL, ROW_ODD
 from .widgets import make_icon
@@ -32,6 +33,9 @@ class LoansMixin:
         self.loan_kind = ctk.CTkSegmentedButton(loans, values=["Ich habe verliehen", "Ich habe geliehen"])
         self.loan_kind.set("Ich habe verliehen")
         self.loan_kind.pack(fill="x", padx=10)
+        self.loan_account = AccountPicker(loans, "Über welches Konto?", dict(fill="x", padx=10, pady=(8, 0),
+                                                                             after=self.loan_kind))
+        self.account_pickers.append(self.loan_account)
         self.loan_person_entry = self.make_field(loans, "Wem? / Von wem?", "z.B. Luca")
         self.loan_amount_entry = self.make_field(loans, "Betrag (CHF)", "z.B. 20")
         self.loan_date_entry = self.make_field(loans, "Datum", "TT.MM.JJJJ")
@@ -73,6 +77,8 @@ class LoansMixin:
             ctk.CTkLabel(top, text=text, text_color=GREEN if lent else ORANGE,
                          font=ctk.CTkFont(size=13, weight="bold")).pack(side="right")
             details = loan.date.strftime("%d.%m.%Y") + (f" · {loan.note}" if loan.note else "")
+            if self.multi():
+                details += f" · {self.name_of(loan.account)}"
             if loan.repaid:
                 details += f" · {show_chf(loan.repaid)} von {show_chf(loan.amount)} zurück"
             ctk.CTkLabel(box, text=details, text_color=GREY_TEXT, anchor="w",
@@ -93,10 +99,11 @@ class LoansMixin:
             self.clear_field_error(entry)
         kind = "lent" if self.loan_kind.get() == "Ich habe verliehen" else "borrowed"
         before = self.snapshot()
+        account = self.loan_account.get()
         try:
             loan = lend_money(self.loans, self.savings, self.loan_person_entry.get(), self.loan_amount_entry.get(),
                               kind, self.loan_date_entry.get(), self.loan_note_entry.get(),
-                              reserved=reserved_total(self.items))
+                              reserved=reserved_total(self.items, account), account=account)
         except ValueError as error:
             self.show_error_at(str(error), fields)
             return
@@ -114,7 +121,8 @@ class LoansMixin:
         """Rückzahlung (ganz oder teilweise)."""
         before = self.snapshot()
         try:
-            amount = repay_loan(self.loans, self.savings, loan.id, entry.get(), reserved=reserved_total(self.items))
+            amount = repay_loan(self.loans, self.savings, loan.id, entry.get(),
+                                reserved=reserved_total(self.items, loan.account))
         except ValueError as error:
             self.show_toast(str(error), ok=False)
             return

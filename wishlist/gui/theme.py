@@ -75,6 +75,8 @@ TOAST_BORDER = "#444444"
 
 # Farben für die Kategorien im Kreisdiagramm ("Okabe-Ito": gut unterscheidbar, auch bei Farbschwäche)
 CATEGORY_COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999"]
+# Konten: Farbe pro Art (Streifen links an der Karte, Punkt in Auswahlen)
+KIND_COLORS = {"bank": "#4a90c8", "spar": "#9b7fd1", "bar": "#d99a3d", "andere": "#3fae9f"}
 # Balken unter einem Wunsch: "Bezahlt" (blau) und "Zurückgelegt" (grün)
 PAID_BAR = ("#1f6aa5", "#5aa0dd")
 PAID_TEXT = ("#1d5f96", "#9cc7f0")

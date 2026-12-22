@@ -5,6 +5,7 @@ from datetime import date
 
 from .checks import to_number, check_text
 from .loans import LOAN_SOURCES, LOAN_CATEGORY
+from .money import is_internal
 
 
 DEFAULT_CATEGORIES = ["Essen", "Ausgang", "Kleider", "Töff", "Handy & Abos", "Ausbildung", "Geschenke",
@@ -20,6 +21,8 @@ def category_of(saving):
     Ohne eigene Kategorie: Käufe von Wünschen -> "Wünsche", andere Ausgaben -> "Sonstiges",
     Einnahmen -> "" (keine).
     """
+    if is_internal(saving):
+        return ""                      # Umbuchung / Startbetrag: keine Kategorie
     if saving.category:
         return saving.category
     if saving.source in LOAN_SOURCES:
@@ -56,7 +59,7 @@ def set_saving_category(savings, index, category):
 def all_categories(savings, budgets=None):
     """Die Standard-Kategorien plus alle selbst erfundenen (aus Kassenbuch und Budgets)."""
     names = list(DEFAULT_CATEGORIES)
-    used = [category_of(s) for s in savings if s.amount < 0] + list(budgets or {})
+    used = [category_of(s) for s in savings if s.amount < 0 and not is_internal(s)] + list(budgets or {})
     for name in used:
         if name not in names:
             names.append(name)
@@ -70,7 +73,7 @@ def spending_by_category(savings, month=""):
     """
     totals = {}
     for saving in savings:
-        if saving.amount >= 0 or saving.source in LOAN_SOURCES:   # Verliehenes ist keine Ausgabe
+        if saving.amount >= 0 or saving.source in LOAN_SOURCES or is_internal(saving):   # keine echten Ausgaben
             continue
         if month and saving.date.strftime("%Y-%m") != month:
             continue

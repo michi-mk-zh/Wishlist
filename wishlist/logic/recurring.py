@@ -22,7 +22,7 @@ def next_date(day, every):
     return date(year, month, min(day.day, last_day))
 
 
-def add_recurring(recurring, amount, source, every, note="", start=None, category=""):
+def add_recurring(recurring, amount, source, every, note="", start=None, category="", account=1):
     """Legt etwas Wiederkehrendes an: Einnahme (Betrag positiv) oder Abo/Ausgabe (Betrag negativ).
 
     Die erste Zahlung trägt man selbst ein, darum ist "next" eine Woche bzw. einen Monat
@@ -36,7 +36,7 @@ def add_recurring(recurring, amount, source, every, note="", start=None, categor
     source = check_text(source, "Quelle")
     entry = Recurring(id=max((r.id for r in recurring), default=0) + 1, amount=amount, source=source,
                       every=every, next=next_date(start or date.today(), every), note=str(note).strip(),
-                      category=str(category).strip())
+                      category=str(category).strip(), account=account)
     recurring.append(entry)
     return entry
 
@@ -49,8 +49,9 @@ def find_recurring(recurring, recurring_id):
     raise ValueError("Diesen wiederkehrenden Eintrag gibt es nicht mehr.")
 
 
-def edit_recurring(recurring, recurring_id, amount, source, every, next_day, note="", category="", today=None):
-    """Betrag, Quelle, Rhythmus, nächstes Datum, Notiz und Kategorie ändern.
+def edit_recurring(recurring, recurring_id, amount, source, every, next_day, note="", category="", today=None,
+                   account=None):
+    """Betrag, Quelle, Rhythmus, nächstes Datum, Notiz, Kategorie (und Konto, falls angegeben) ändern.
 
     Gilt nur für die Zukunft: Was schon im Kassenbuch steht, bleibt wie es war.
     """
@@ -69,6 +70,8 @@ def edit_recurring(recurring, recurring_id, amount, source, every, next_day, not
         raise ValueError("Datum: Das nächste Mal muss nach heute sein.")
     entry.amount, entry.source, entry.every, entry.next = amount, source, every, day
     entry.note, entry.category = str(note).strip(), str(category).strip()
+    if account is not None:
+        entry.account = account
     return entry
 
 
@@ -107,7 +110,8 @@ def apply_recurring(recurring, savings, today=None):
             continue
         while entry.next <= today:
             # Auch Abos werden eingetragen, wenn wenig Geld da ist – die Firma bucht ja trotzdem ab.
-            saving = Saving(entry.next, entry.amount, entry.source, entry.note, auto=True, category=entry.category)
+            saving = Saving(entry.next, entry.amount, entry.source, entry.note, auto=True, category=entry.category,
+                            account=entry.account)
             savings.append(saving)
             added.append(saving)
             entry.next = next_date(entry.next, entry.every)

@@ -10,6 +10,7 @@ from ..logic import (
     to_number,
 )
 from ..storage import save_settings
+from .accounts import AccountPicker
 from .dialogs import RecurringDialog
 from .helpers import clear_entry, show_chf
 from .theme import (
@@ -90,6 +91,10 @@ class SidebarMixin:
         self.money_type = ctk.CTkSegmentedButton(money, values=["Einnahme", "Ausgabe"], command=self.on_money_type)
         self.money_type.set("Einnahme")
         self.money_type.pack(fill="x", padx=10, pady=(10, 0))
+        # Konto wählen – nur sichtbar, wenn es mehrere Konten gibt
+        self.money_account = AccountPicker(money, "Konto", dict(fill="x", padx=10, pady=(8, 0),
+                                                               after=self.money_type))
+        self.account_pickers.append(self.money_account)
 
         # Kategorie: CTkComboBox = Liste zum Auswählen, man darf aber auch eine neue eintippen
         self.category_label = ctk.CTkLabel(money, text="Kategorie (optional)", text_color=GREY_TEXT)
@@ -209,7 +214,8 @@ class SidebarMixin:
                 text, color = f"↓ {show_chf(entry.amount)}", ORANGE
             ctk.CTkLabel(row, text=text, text_color=color,
                          font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(0, 8))
-            ctk.CTkLabel(row, text=recurring_text(entry), font=ctk.CTkFont(size=13), wraplength=220,
+            text = recurring_text(entry) + (f" · {self.name_of(entry.account)}" if self.multi() else "")
+            ctk.CTkLabel(row, text=text, font=ctk.CTkFont(size=13), wraplength=220,
                          text_color=GREY_TEXT if entry.paused else TEXT,
                          justify="left", anchor="w").pack(side="left", fill="x", expand=True)
             # Beschriftete Knöpfe statt Symbolen: man sieht sofort, was passiert
@@ -305,13 +311,17 @@ class SidebarMixin:
                 amount = -amount
                 category = category or "Sonstiges"
             day = parse_day(self.money_date_entry.get())
+            account = self.money_account.get()
             add_saving(self.savings, amount, self.source_entry.get(), self.money_note_entry.get(),
-                       reserved=reserved_total(self.items), category=category, day=day)
+                       reserved=reserved_total(self.items, account), category=category, day=day, account=account)
             if every:
                 add_recurring(self.recurring, amount, self.source_entry.get(), every, self.money_note_entry.get(),
-                              start=day, category=category)
+                              start=day, category=category, account=account)
         except ValueError as error:
-            self.show_error_at(str(error), fields)
+            message = str(error)
+            if self.multi() and message.startswith("So viel Geld"):
+                message += f" (auf {self.money_account.menu.get()})"
+            self.show_error_at(message, fields)
             return
 
         for entry in (self.amount_entry, self.source_entry, self.money_note_entry):
@@ -324,6 +334,8 @@ class SidebarMixin:
         self.focus()
         sign = "+" if amount > 0 else ""
         message = f"{sign}{show_chf(amount)} CHF eingetragen"
+        if self.multi():
+            message += f" auf {self.name_of(account)}"
         if day != date.today():
             message += f" (am {day.strftime('%d.%m.%Y')})"
         if every:
@@ -348,9 +360,10 @@ class SidebarMixin:
         else:
             self.done(before, f"{entry.source} läuft wieder · nächste: {entry.next.strftime('%d.%m.%Y')}")
 
-    def save_recurring_edit(self, entry_id, amount, source, every, next_day, note, category):
+    def save_recurring_edit(self, entry_id, amount, source, every, next_day, note, category, account=None):
         """Wird vom Fenster "Wiederkehrend ändern" aufgerufen. Fehler gehen als ValueError zurück."""
         before = self.snapshot()
-        entry = edit_recurring(self.recurring, entry_id, amount, source, every, next_day, note, category)
+        entry = edit_recurring(self.recurring, entry_id, amount, source, every, next_day, note, category,
+                               account=account)
         self.done(before, f"{entry.source} geändert · ab {entry.next.strftime('%d.%m.%Y')}: "
                           f"{show_chf(entry.amount)} CHF {EVERY[entry.every]}")

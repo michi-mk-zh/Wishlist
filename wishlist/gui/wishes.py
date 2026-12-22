@@ -9,6 +9,7 @@ from ..logic import (
     available_for, bought_text, delete_item, edit_item, finish_item, free_money, gift_text, is_gift,
     item_status, mark_bought, pay_part, release, reserve, search_items, sort_items, unmark_bought,
 )
+from .accounts import AccountPicker
 from .dialogs import BuyDialog, EditDialog
 from .helpers import clear_entry, HIDDEN, set_enabled, show_chf
 from .itemlist import ItemList
@@ -92,6 +93,10 @@ class WishesMixin:
         self.money_title.pack(side="left")
         self.money_info = ctk.CTkLabel(top, text="", text_color=GREY_TEXT, font=ctk.CTkFont(size=13))
         self.money_info.pack(side="right")
+        # Konto für Zurücklegen und Bezahlen – nur sichtbar, wenn es mehrere Konten gibt
+        self.wish_account = AccountPicker(self.money_box, "Konto", dict(fill="x", padx=12, pady=(6, 0), after=top),
+                                          inline=True, command=lambda: self.update_money_box(self.selected_item()))
+        self.account_pickers.append(self.wish_account)
 
         # Zeile 1: Zurücklegen
         row = ctk.CTkFrame(self.money_box, fg_color="transparent")
@@ -263,14 +268,21 @@ class WishesMixin:
             self.money_error("")
             for entry in (self.reserve_entry, self.pay_entry, self.pay_note_entry):
                 clear_entry(entry)
+            if item.account:                  # dort liegt schon Zurückgelegtes -> dieses Konto vorschlagen
+                self.wish_account.set_id(item.account)
 
-        free = free_money(self.items, self.savings)
+        many = self.multi()
+        account = self.wish_account.get()
+        free = free_money(self.items, self.savings, account)
         still_needed = round(item.remaining() - item.reserved, 2)
         self.money_title.configure(text=f"Geld für {item.name}")
         info = f"zurückgelegt: {show_chf(item.reserved)}"
+        if many and item.reserved > 0:
+            info += f" (auf {self.name_of(item.account)})"
         if item.paid > 0:
             info += f" · bezahlt: {show_chf(item.paid)}"
-        self.money_info.configure(text=info + f" · frei: {show_chf(free)}")
+        self.money_info.configure(text=info + (f" · frei auf {self.name_of(account)}: " if many else " · frei: ")
+                                  + show_chf(free))
         for amount, button in self.quick_buttons:
             ok = amount <= free + 0.001 and amount <= still_needed + 0.001
             set_enabled(button, ok)
@@ -357,20 +369,22 @@ class WishesMixin:
             if unmark_bought(self.items, self.savings, item.id):
                 self.done(before, f"Kauf von {item.name} rückgängig gemacht")
             return
-        if item.estimated:
-            BuyDialog(self, item)     # zuerst nach dem echten Preis fragen
+        if item.estimated or self.multi():
+            BuyDialog(self, item)     # zuerst nach dem echten Preis und/oder dem Konto fragen
             return
         try:
-            self.buy(item.id)
+            self.buy(item.id, account=self.default_account())
         except ValueError as error:   # zu wenig Geld
             self.show_toast(str(error), ok=False)
 
-    def buy(self, item_id, real_price=None):
+    def buy(self, item_id, real_price=None, account=None):
         """Kauft den Wunsch. Wirft ValueError, wenn das Geld nicht reicht oder der Preis falsch ist."""
         before = self.snapshot()
-        if mark_bought(self.items, self.savings, item_id, real_price):
+        account = account or self.default_account()
+        if mark_bought(self.items, self.savings, item_id, real_price, account):
             item = self.find_item(item_id)
-            self.done(before, f"{item.name} gekauft (−{show_chf(item.price)} CHF)")
+            where = f" von {self.name_of(account)}" if self.multi() else ""
+            self.done(before, f"{item.name} gekauft (−{show_chf(item.price)} CHF{where})")
 
     def on_edit(self):
         """Öffnet ein kleines Fenster, um den ausgewählten Wunsch zu bearbeiten."""
@@ -405,13 +419,14 @@ class WishesMixin:
             amount = self.reserve_entry.get()
         before = self.snapshot()
         try:
-            total = reserve(self.items, self.savings, item.id, amount)
+            total = reserve(self.items, self.savings, item.id, amount, self.wish_account.get())
         except ValueError as error:
             self.money_error(str(error), self.reserve_entry)
             return
         clear_entry(self.reserve_entry)
         self.money_error("")
-        self.done(before, f"Zurückgelegt für {item.name}: jetzt {show_chf(total)} CHF")
+        where = f" auf {self.name_of(item.account)}" if self.multi() else ""
+        self.done(before, f"Zurückgelegt für {item.name}: jetzt {show_chf(total)} CHF{where}")
         self.table.selection_set(str(item.id))
 
     def on_release(self):
@@ -432,7 +447,7 @@ class WishesMixin:
         before = self.snapshot()
         note = self.pay_note_entry.get()
         try:
-            pay_part(self.items, self.savings, item.id, self.pay_entry.get(), note)
+            pay_part(self.items, self.savings, item.id, self.pay_entry.get(), note, self.wish_account.get())
         except ValueError as error:
             self.money_error(str(error), self.pay_entry)
             return

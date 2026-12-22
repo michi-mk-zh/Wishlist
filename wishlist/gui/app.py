@@ -1,7 +1,7 @@
 """Das Hauptfenster der Wishlist-App.
 
 Die Teile des Fensters stehen in eigenen Dateien (wishes.py, sidebar.py, categories.py,
-loans.py, ledger.py, dialogs.py). WishlistApp setzt sie hier zusammen."""
+loans.py, ledger.py, accounts.py, dialogs.py). WishlistApp setzt sie hier zusammen."""
 
 import sys
 import tkinter as tk
@@ -12,13 +12,14 @@ from tkinter import ttk
 import customtkinter as ctk
 
 from ..logic import (
-    apply_recurring, balance, days_text, DEFAULT_CATEGORIES, due_gifts, is_gift, loan_totals, missing,
-    now_affordable, open_total, reserved_total,
+    active_accounts, apply_recurring, balance, days_text, DEFAULT_CATEGORIES, due_gifts, is_gift, loan_totals,
+    missing, now_affordable, open_total, reserved_total,
 )
 from ..storage import (
-    backup_time, list_backups, load_items, load_loans, load_recurring, load_savings, load_settings,
-    save_items, save_loans, save_recurring, save_savings, save_settings,
+    backup_time, list_backups, load_accounts, load_items, load_loans, load_recurring, load_savings,
+    load_settings, save_accounts, save_items, save_loans, save_recurring, save_savings, save_settings,
 )
+from .accounts import AccountsMixin, AccountsView
 from .categories import CategoriesMixin
 from .dialogs import BackupDialog
 from .helpers import HIDDEN, plural, resource_path, show_chf
@@ -52,7 +53,8 @@ SHORTCUTS = (
 )
 
 
-class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, LedgerActionsMixin, ctk.CTk):
+class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, LedgerActionsMixin, AccountsMixin,
+                  ctk.CTk):
     """Das Hauptfenster der Wunschliste."""
 
     def __init__(self, items_file, savings_file):
@@ -62,6 +64,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         self.data_dir = self.items_file.parent
         self.recurring_file = self.data_dir / "recurring.csv"
         self.loans_file = self.data_dir / "loans.csv"
+        self.accounts_file = self.data_dir / "accounts.csv"
         self.settings_file = self.data_dir / "settings.json"
 
         self.settings = load_settings(self.settings_file)
@@ -73,6 +76,10 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         self.savings = load_savings(self.savings_file)
         self.recurring = load_recurring(self.recurring_file)
         self.loans = load_loans(self.loans_file)          # verliehenes und geliehenes Geld
+        self.accounts = load_accounts(self.accounts_file)  # Bankkonto, Bargeld, … (ohne Datei: "Mein Konto")
+        if not self.accounts_file.exists():
+            save_accounts(self.accounts_file, self.accounts)   # Umstellung auf v1.1: Datei einmal anlegen
+        self.account_pickers = []    # alle Konto-Auswahlen (werden nach jeder Änderung aufgefrischt)
         self.budgets = self.settings.setdefault("budgets", {})   # z.B. {"Ausgang": 150.0}
         # Die eigenen Kategorien (beim ersten Start die Standard-Liste) – im Tab "Kategorien" änderbar
         self.categories = self.settings.setdefault("categories", list(DEFAULT_CATEGORIES))
@@ -85,7 +92,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         # Wie die Liste gerade angezeigt wird
         self.filter = "Offen"        # "Offen", "Geschenke", "Gekauft" oder "Alle"
         self.sort_key = "priority"   # "priority", "name" oder "price"
-        self.view = "Wünsche"        # "Wünsche" oder "Kassenbuch"
+        self.view = "Wünsche"        # "Wünsche", "Kassenbuch" oder "Konten"
         self.undo_stack = []         # Kopien der Daten vor den letzten Aktionen (für "Rückgängig", max. 20)
         self.toast = None            # die Meldung unten
         self.toast_timer = None
@@ -114,6 +121,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         self.build_list(self.left_frame)
         self.build_sidebar(self.right_frame)
         self.ledger_view = LedgerView(self.content, self)
+        self.accounts_view = AccountsView(self.content, self)
         self.bind_shortcuts()
 
         self.refresh()
@@ -146,7 +154,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         ctk.CTkLabel(header, text=" Wishlist", image=make_icon("gift", color=LINK, size=22),
                      compound="left", font=ctk.CTkFont(size=22, weight="bold")).pack(side="left")
 
-        self.view_switch = ctk.CTkSegmentedButton(header, values=["Wünsche", "Kassenbuch"],
+        self.view_switch = ctk.CTkSegmentedButton(header, values=["Wünsche", "Kassenbuch", "Konten"],
                                                   command=self.show_view, height=34)
         self.view_switch.set(self.view)
         self.view_switch.pack(side="right")
@@ -301,15 +309,18 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         self.left_frame.pack(side="left", fill="both", expand=True, padx=(0, 16))
 
     def show_view(self, view):
-        """Umschalter oben rechts: Wünsche oder Kassenbuch anzeigen."""
+        """Umschalter oben rechts: Wünsche, Kassenbuch oder Konten anzeigen."""
         self.view = view
         self.view_switch.set(view)
+        for frame in (self.main_frame, self.ledger_view, self.accounts_view):
+            frame.pack_forget()
         if view == "Kassenbuch":
-            self.main_frame.pack_forget()
             self.ledger_view.pack(fill="both", expand=True)
             self.ledger_view.fill()
+        elif view == "Konten":
+            self.accounts_view.pack(fill="both", expand=True)
+            self.accounts_view.fill()
         else:
-            self.ledger_view.pack_forget()
             self.main_frame.pack(fill="both", expand=True)
 
     def toggle_view(self):
@@ -334,7 +345,8 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
 
     def snapshot(self):
         """Eine Kopie aller Daten – damit kann man später zurück."""
-        return deepcopy(self.items), deepcopy(self.savings), deepcopy(self.recurring), deepcopy(self.loans)
+        return (deepcopy(self.items), deepcopy(self.savings), deepcopy(self.recurring), deepcopy(self.loans),
+                deepcopy(self.accounts))
 
     def done(self, before, message):
         """Nach jeder erfolgreichen Aktion: merken, speichern, neu anzeigen, Meldung zeigen."""
@@ -349,7 +361,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         if not self.undo_stack:
             self.show_toast("Nichts mehr rückgängig zu machen", ok=False)
             return
-        self.items, self.savings, self.recurring, self.loans = self.undo_stack.pop()
+        self.items, self.savings, self.recurring, self.loans, self.accounts = self.undo_stack.pop()
         self.save_all()
         self.refresh()
         left = len(self.undo_stack)
@@ -451,6 +463,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
 
     def refresh(self):
         """Zahlen, Liste und Buttons neu anzeigen – nach jeder Änderung aufrufen."""
+        self.update_account_pickers()
         self.update_summary()
         self.update_due()
         self.update_table()
@@ -459,6 +472,8 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         self.update_budget()
         self.update_loans()
         self.ledger_view.fill()
+        if self.view == "Konten":
+            self.accounts_view.fill()
 
     def update_summary(self):
         """Rechnet die Zahlen neu aus und zeigt sie an."""
@@ -480,6 +495,8 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
             loans.append(f"↑ {show_chf(owed_to_me)} verliehen")
         if i_owe:
             loans.append(f"↓ {show_chf(i_owe)} Schulden")
+        if self.multi():   # mehrere Konten: kurz sagen, wo die Details sind
+            loans.insert(0, f"auf {len(active_accounts(self.accounts))} Konten – siehe „Konten“")
         if loans:   # zweite Zeile, damit nichts abgeschnitten wird
             caption += "\n" + " · ".join(loans)
         self.balance_caption.configure(text=caption)
@@ -536,6 +553,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         save_savings(self.savings_file, self.savings)
         save_recurring(self.recurring_file, self.recurring)
         save_loans(self.loans_file, self.loans)
+        save_accounts(self.accounts_file, self.accounts)
 
     def reload_data(self):
         """Alle Daten neu von der Festplatte laden (nach dem Wiederherstellen eines Backups)."""
@@ -543,6 +561,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         self.savings = load_savings(self.savings_file)
         self.recurring = load_recurring(self.recurring_file)
         self.loans = load_loans(self.loans_file)
+        self.accounts = load_accounts(self.accounts_file)
         self.undo_stack = []
         self.table.selection_remove()
         self.refresh()

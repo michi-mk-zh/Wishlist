@@ -1,9 +1,9 @@
 """Kassenbuch und Wünsche als CSV- oder Excel-Datei speichern."""
 import csv
 
-from .logic import category_of, source_label
+from .logic import category_of, is_internal, source_label
 
-HEADER = ["Datum", "Art", "Kategorie", "Quelle", "Notiz", "Betrag (CHF)"]
+HEADER = ["Datum", "Konto", "Art", "Kategorie", "Quelle", "Notiz", "Betrag (CHF)"]
 
 
 def source_text(saving):
@@ -11,11 +11,18 @@ def source_text(saving):
     return source_label(saving)
 
 
-def saving_row(saving):
-    """Eine Zeile fürs Exportieren (Betrag als Zahl, nicht als Text)."""
+def kind_text(saving):
+    if is_internal(saving):
+        return source_label(saving)          # "Umbuchung" oder "Startbetrag"
+    return "Einnahme" if saving.amount > 0 else "Ausgabe"
+
+
+def saving_row(saving, names=None):
+    """Eine Zeile fürs Exportieren (Betrag als Zahl, nicht als Text). names: {Konto-id: Name}."""
     return [
         saving.date.strftime("%d.%m.%Y"),
-        "Einnahme" if saving.amount > 0 else "Ausgabe",
+        (names or {}).get(saving.account, "Mein Konto"),
+        kind_text(saving),
         category_of(saving),
         source_text(saving),
         saving.note,
@@ -23,7 +30,7 @@ def saving_row(saving):
     ]
 
 
-def export_csv(path, savings):
+def export_csv(path, savings, names=None):
     """Speichert die Einträge als CSV-Datei, die Excel direkt richtig öffnet.
 
     - Trennzeichen ";" – das erwartet Excel in der Schweiz und in Deutschland
@@ -33,12 +40,12 @@ def export_csv(path, savings):
         writer = csv.writer(f, delimiter=";")
         writer.writerow(HEADER)
         for saving in savings:
-            row = saving_row(saving)
+            row = saving_row(saving, names)
             row[-1] = f"{row[-1]:.2f}"
             writer.writerow(row)
 
 
-def export_xlsx(path, savings, items):
+def export_xlsx(path, savings, items, names=None):
     """Speichert eine Excel-Datei mit zwei Blättern: "Kassenbuch" und "Wünsche".
 
     Braucht das Paket openpyxl (steht in requirements.txt).
@@ -51,12 +58,12 @@ def export_xlsx(path, savings, items):
     sheet.title = "Kassenbuch"
     sheet.append(HEADER)
     for saving in savings:
-        sheet.append(saving_row(saving))
+        sheet.append(saving_row(saving, names))
     total_row = len(savings) + 2
-    sheet.cell(row=total_row, column=5, value="Summe")
+    sheet.cell(row=total_row, column=6, value="Summe")
     # Eine echte Excel-Formel: rechnet weiter, wenn man in Excel etwas ändert
-    sheet.cell(row=total_row, column=6, value=f"=SUM(F2:F{total_row - 1})" if savings else 0)
-    format_sheet(sheet, [12, 11, 16, 22, 30, 14], money_column=6, bold_rows=(1, total_row))
+    sheet.cell(row=total_row, column=7, value=f"=SUM(G2:G{total_row - 1})" if savings else 0)
+    format_sheet(sheet, [12, 16, 12, 16, 22, 30, 14], money_column=7, bold_rows=(1, total_row))
 
     wishes = workbook.create_sheet("Wünsche")
     wishes.append(["Prio", "Wunsch", "Kategorie", "Preis (CHF)", "geschätzt", "Bezahlt", "Zurückgelegt",

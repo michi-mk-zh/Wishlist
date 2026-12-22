@@ -4,22 +4,24 @@ from datetime import date
 
 from ..models import Saving
 from .checks import to_number, check_text, parse_day, chf
-from .money import balance, reserved_total, insert_saving
+from .money import account_problem, balance, reserved_total, insert_saving, is_internal
 from .loans import LOAN_SOURCES, loan_of, delete_loan
 from .categories import category_of, spending_by_category
 
 
-def add_saving(savings, amount, source, note="", reserved=0.0, category="", day=None):
+def add_saving(savings, amount, source, note="", reserved=0.0, category="", day=None, account=1):
     """Trägt eine Einzahlung (positiv) oder Ausgabe (negativ) ein.
 
     day: Datum (date oder Text wie "14.12.2026"); leer = heute.
-    reserved: so viel Geld ist für Wünsche zurückgelegt – das darf man nicht für anderes ausgeben.
+    account: auf welches Konto (id).
+    reserved: so viel Geld ist auf diesem Konto für Wünsche zurückgelegt – das darf man nicht für
+    anderes ausgeben.
     Wirft einen ValueError, wenn eine Eingabe ungültig ist oder der Kontostand negativ würde.
     """
     amount = to_number(amount, "Betrag")
     if amount == 0:
         raise ValueError("Betrag darf nicht 0 sein.")
-    money = round(balance(savings), 2)
+    money = round(balance(savings, account), 2)
     if amount < 0 and -amount > money:
         raise ValueError(f"So viel Geld ist nicht da: Der Kontostand ist {money:.2f} CHF.")
     if amount < 0 and -amount > round(money - reserved, 2):
@@ -33,21 +35,39 @@ def add_saving(savings, amount, source, note="", reserved=0.0, category="", day=
 
     category = str(category).strip()
     insert_saving(savings, Saving(date=day, amount=amount, source=source, note=str(note).strip(),
-                                  category=category))
+                                  category=category, account=account))
 
 
-def edit_saving(items, savings, index, day, amount, source, note="", category=""):
+def is_linked(saving):
+    """Gehört der Eintrag zu etwas anderem (Wunsch, verliehenes Geld, Umbuchung, Startbetrag)?
+
+    Dann bleiben Betrag, Quelle und Konto fest.
+    """
+    return saving.source in ("bought", "paid") or saving.source in LOAN_SOURCES or is_internal(saving)
+
+
+def transfer_partner(savings, saving):
+    """Bei einer Umbuchung: die andere Hälfte (die Zeile auf dem anderen Konto) – sonst None."""
+    if saving.source != "transfer" or not saving.ref:
+        return None
+    return next((other for other in savings if other is not saving and other.ref == saving.ref), None)
+
+
+def edit_saving(items, savings, index, day, amount, source, note="", category="", account=None, names=None):
     """Ändert einen Kassenbuch-Eintrag. Gibt seine neue Stelle zurück (er wird nach Datum einsortiert).
 
     Käufe und Teilzahlungen gehören zu einem Wunsch: dort ändert man nur Datum, Notiz und Kategorie
-    (Betrag und Quelle bleiben, sonst würde der Wunsch nicht mehr stimmen).
+    (Betrag und Quelle bleiben, sonst würde der Wunsch nicht mehr stimmen). Gleich bei Umbuchungen
+    (dort ändern sich beide Hälften mit) und Startbeträgen.
+    account: anderes Konto (None = bleibt). names: {id: Name} für die Fehlermeldungen.
     Wirft einen ValueError bei falscher Eingabe oder wenn danach zu wenig Geld da wäre.
     """
     if not 0 <= index < len(savings):
         raise ValueError("Diesen Eintrag gibt es nicht.")
     saving = savings[index]
     day = parse_day(day) if not isinstance(day, date) else day
-    linked = saving.source in ("bought", "paid") or saving.source in LOAN_SOURCES
+    linked = is_linked(saving)
+    new_account = saving.account if linked or account is None else account
     if linked:
         amount, source = saving.amount, saving.source
     else:
@@ -60,12 +80,24 @@ def edit_saving(items, savings, index, day, amount, source, note="", category=""
             raise ValueError(f"Betrag: Dann wäre der Kontostand {chf(money_after)} CHF.")
         if money_after < round(reserved_total(items), 2):
             raise ValueError("Betrag: Dann wäre weniger Geld da, als für Wünsche zurückgelegt ist.")
+        # Auch jedes einzelne Konto muss stimmen: zur Probe mit einer geänderten Kopie rechnen
+        trial = [Saving(saving.date, amount, source, account=new_account) if s is saving else s for s in savings]
+        problem = account_problem(items, trial, names)
+        if problem:
+            raise ValueError("Betrag: " + problem)
 
+    partner = transfer_partner(savings, saving)
     savings.pop(index)
     saving.date, saving.amount, saving.source = day, amount, source
+    saving.account = new_account
     saving.note = str(note).strip()
-    saving.category = str(category).strip()
-    return insert_saving(savings, saving)
+    saving.category = "" if is_internal(saving) else str(category).strip()
+    if partner is not None:   # die andere Hälfte der Umbuchung bekommt dasselbe Datum und dieselbe Notiz
+        savings.remove(partner)
+        partner.date, partner.note = day, saving.note
+        insert_saving(savings, partner)
+    insert_saving(savings, saving)
+    return savings.index(saving)
 
 
 MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni",
@@ -88,6 +120,8 @@ def monthly_totals(savings):
         key = (saving.date.year, saving.date.month)
         if key not in months:
             months[key] = {"month": month_name(saving.date), "income": 0.0, "expense": 0.0}
+        if is_internal(saving):
+            continue   # Umbuchungen und Startbeträge sind weder Einnahme noch Ausgabe
         if saving.amount > 0:
             months[key]["income"] += saving.amount
         else:
@@ -101,7 +135,7 @@ def monthly_totals(savings):
     return result
 
 
-def delete_saving(items, savings, index, loans=None):
+def delete_saving(items, savings, index, loans=None, names=None):
     """Löscht den Eintrag an dieser Stelle aus dem Kassenbuch.
 
     Gehört der Eintrag zu einem Wunsch, wird der Wunsch passend zurückgesetzt:
@@ -109,6 +143,7 @@ def delete_saving(items, savings, index, loans=None):
     - Teilzahlung ("paid") gelöscht -> beim Wunsch ist entsprechend weniger bezahlt
     - Verliehen/Geliehen gelöscht -> der ganze Eintrag in "Verliehen" samt Rückzahlungen ist weg
     - Rückzahlung gelöscht -> beim verliehenen Geld ist wieder mehr offen
+    - Umbuchung gelöscht -> beide Hälften sind weg (das Geld ist wieder auf dem alten Konto)
 
     Gibt einen kurzen Text zurück, was beim Wunsch geändert wurde ("" = nichts).
     Wirft einen ValueError, wenn danach zu wenig Geld da wäre.
@@ -118,12 +153,23 @@ def delete_saving(items, savings, index, loans=None):
     saving = savings[index]
     loan = loan_of(loans or [], saving)
     if loan is not None and saving.source in ("lent", "borrowed"):
-        return delete_loan(items, savings, loans, loan)
+        return delete_loan(items, savings, loans, loan, names)
+    partner = transfer_partner(savings, saving)
+    if partner is not None:
+        rest = [s for s in savings if s is not saving and s is not partner]
+        problem = account_problem(items, rest, names)
+        if problem:
+            raise ValueError("Geht nicht: " + problem)
+        savings[:] = rest
+        return "Umbuchung ganz rückgängig gemacht"
     money_after = round(balance(savings) - saving.amount, 2)
     if money_after < 0:
         raise ValueError(f"Geht nicht: Der Kontostand wäre danach {chf(money_after)} CHF.")
     if money_after < round(reserved_total(items), 2):
         raise ValueError("Geht nicht: Dann wäre weniger Geld da, als für Wünsche zurückgelegt ist.")
+    problem = account_problem(items, savings[:index] + savings[index + 1:], names)
+    if problem:
+        raise ValueError("Geht nicht: " + problem)
 
     changed = ""
     if loan is not None:   # Rückzahlung gelöscht
@@ -165,15 +211,23 @@ def month_options(savings):
     return [(f"{year}-{month:02d}", month_name(date(year, month, 1))) for year, month in keys]
 
 
-def filter_savings(savings, kind="Alle", month="", text="", category=""):
-    """Einträge nach Art ("Alle", "Einnahmen", "Ausgaben"), Monat ("2026-12" oder ""), Suchtext
-    und Kategorie ("" = alle).
+def filter_savings(savings, kind="Alle", month="", text="", category="", account=None):
+    """Einträge nach Art ("Alle", "Einnahmen", "Ausgaben"), Monat ("2026-12" oder ""), Suchtext,
+    Kategorie ("" = alle) und Konto (None = alle Konten).
 
+    Umbuchungen erscheinen bei "Alle Konten" nur einmal (die Hälfte, die vom Konto abgeht),
+    bei einem einzelnen Konto die Hälfte dieses Kontos. Bei "Einnahmen"/"Ausgaben" sind sie nicht dabei.
     Gibt eine Liste von (Stelle in savings, Saving) zurück – die Stelle braucht man zum Löschen.
     """
     text = text.strip().lower()
     result = []
     for index, saving in enumerate(savings):
+        if account is not None and saving.account != account:
+            continue
+        if account is None and saving.source == "transfer" and saving.amount > 0:
+            continue
+        if kind in ("Einnahmen", "Ausgaben") and is_internal(saving):
+            continue
         if kind == "Einnahmen" and saving.amount <= 0:
             continue
         if kind == "Ausgaben" and saving.amount >= 0:
@@ -213,14 +267,22 @@ def chart_window(savings, count, end=""):
     return end, end > earliest_end, end < newest
 
 
-def balance_by_month(savings, count=6, end=""):
+def only_account(savings, account):
+    """Nur die Einträge eines Kontos (account=None: alle)."""
+    return [s for s in savings if account is None or s.account == account]
+
+
+def balance_by_month(savings, count=6, end="", account=None):
     """Für das Diagramm: `count` Monate bis und mit `end` mit Einnahmen, Ausgaben und Kontostand am Monatsende.
 
     end: z.B. "2026-10"; leer = Monat des neuesten Eintrags.
     count=None: alle Monate vom ersten bis zum letzten Eintrag.
     Liste von Dictionaries, ältester Monat zuerst. Monate ohne Einträge zählen auch (mit 0).
     "key" ist z.B. "2026-12" – gleich wie beim Monatsfilter, darum kann man einen Balken anklicken.
+    account: nur dieses Konto. Umbuchungen und Startbeträge zählen beim Kontostand, aber nicht als
+    Einnahme oder Ausgabe.
     """
+    savings = only_account(savings, account)
     if not savings:
         return []
     last = max(s.date for s in savings)
@@ -240,7 +302,7 @@ def balance_by_month(savings, count=6, end=""):
 
     result = []
     for year, month in months:
-        in_month = [s for s in savings if (s.date.year, s.date.month) == (year, month)]
+        in_month = [s for s in savings if (s.date.year, s.date.month) == (year, month) and not is_internal(s)]
         end = [s for s in savings if (s.date.year, s.date.month) <= (year, month)]
         result.append({
             "key": f"{year}-{month:02d}",
@@ -253,13 +315,16 @@ def balance_by_month(savings, count=6, end=""):
     return result
 
 
-def month_overview(savings, month=""):
+def month_overview(savings, month="", account=None):
     """Zusammenfassung für die Zeile über der Tabelle.
 
     month: "2026-12" für einen Monat oder "" für die ganze Zeit. Gibt ein Dictionary zurück:
     name, income, expense (negativ), saved (= income + expense), count, top (Kategorie, Betrag) oder None,
     previous (Name und Ausgaben des Vormonats) oder None, months (Anzahl Monate, für den Durchschnitt).
+    account: nur dieses Konto (None = alle). Umbuchungen und Startbeträge zählen nicht mit.
     """
+    all_months = len(balance_by_month(savings, None, account=account))
+    savings = [s for s in only_account(savings, account) if not is_internal(s)]
     if month:
         year, number = (int(part) for part in month.split("-"))
         chosen = [s for s in savings if (s.date.year, s.date.month) == (year, number)]
@@ -285,5 +350,5 @@ def month_overview(savings, month=""):
         "count": len(chosen),
         "top": spending[0] if spending else None,
         "previous": previous,
-        "months": len(balance_by_month(savings, None)),
+        "months": all_months,
     }

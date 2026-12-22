@@ -27,6 +27,18 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Kein Minus:** Der Kontostand kann nie negativ werden, zurückgelegtes Geld kann man nicht aus Versehen ausgeben
 - **„Jetzt leistbar!“:** beim Start ein Hinweis, was man sich schon leisten kann
 
+### Mehrere Konten (neu in v1.1)
+- **So viele Konten, wie du willst:** z.B. Bankkonto, Sparkonto, Bargeld, Twint – Name frei wählbar, jederzeit umbenennen
+- **Mit nur einem Konto sieht die App aus wie vorher** – die Konto-Auswahl erscheint erst ab dem zweiten Konto
+- **Ansicht „Konten“:** Stand pro Konto, was dort zurückgelegt ist, neues Konto mit Startbetrag
+- **Umbuchen:** Geld zwischen den eigenen Konten verschieben (z.B. Bancomat) – zählt nicht als Einnahme oder Ausgabe
+- **Konto wählen** beim Geld erfassen, bei Wiederkehrendem, beim Verleihen und beim Kaufen eines Wunsches
+- **Zurücklegen pro Konto:** das Geld für einen Wunsch liegt auf einem bestimmten Konto
+- **Kein Konto kann ins Minus**
+- **Archivieren statt löschen:** Restgeld, Zurückgelegtes und Wiederkehrendes gehen auf ein anderes Konto, die alten Einträge bleiben
+- **Kassenbuch:** Spalte „Konto“ und Filter nach Konto, auch für die Diagramme; der Export hat eine Spalte „Konto“
+- **Alte Daten:** beim ersten Start von v1.1 kommt alles automatisch auf das Konto „Mein Konto“
+
 ### Kassenbuch
 - **Diagramm:** Einnahmen und Ausgaben der letzten 6 Monate als Balken, der Kontostand als Linie oder ein Kreisdiagramm „Wohin geht mein Geld?“ (Klick auf eine Kategorie zeigt die Einträge dazu)
 - **Filter und Suche:** Einnahmen / Ausgaben, nach Monat, nach Kategorie, Suchfeld (z.B. „Papa“), mit Summe der angezeigten Einträge
@@ -73,9 +85,10 @@ Alles liegt im Ordner `.wishlist` im Benutzerverzeichnis (unter Windows z.B. `C:
 | Datei | Inhalt |
 | --- | --- |
 | `items.csv` | die Wünsche: Name, Preis, Priorität, gekauft (am), Notiz, für wen, bis wann, Link, zurückgelegt, bezahlt, geschätzt |
-| `savings.csv` | das Kassenbuch: Datum, Betrag (+ Einnahme / − Ausgabe), Quelle, Notiz, Kategorie, automatisch eingetragen |
+| `savings.csv` | das Kassenbuch: Datum, Betrag (+ Einnahme / − Ausgabe), Quelle, Notiz, Kategorie, automatisch eingetragen, Konto |
 | `recurring.csv` | Wiederkehrendes: Betrag (+ Einnahme / − Abo), Quelle, jede Woche / jeden Monat, nächstes Datum, Kategorie, pausiert |
-| `loans.csv` | verliehenes und geliehenes Geld: Person, Betrag, Datum, schon zurückbezahlt |
+| `loans.csv` | verliehenes und geliehenes Geld: Person, Betrag, Datum, schon zurückbezahlt, Konto |
+| `accounts.csv` | die Konten: Name, Art (Bank, Spar, Bargeld, Andere), archiviert |
 | `settings.json` | Einstellungen (hell oder dunkel) und die Budgets pro Kategorie |
 | `backup/` | die letzten 10 Backups, ein Ordner pro Start |
 
@@ -88,8 +101,9 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-138 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
-Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten) und für Speichern, Laden, Backups und Export.
+172 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten, mehrere Konten und Umbuchen)
+und für Speichern, Laden, Backups und Export.
 
 ## Wishlist.exe bauen
 
@@ -106,7 +120,7 @@ Windows Defender warnt beim ersten Start eventuell vor einem „unbekannten Hera
 ```text
 Wishlist/
 ├── wishlist/              App-Code (Paket)
-│   ├── models.py          Datenklassen Item, Saving, Recurring und Loan
+│   ├── models.py          Datenklassen Item, Saving, Recurring, Loan und Account
 │   ├── storage.py         CSV/JSON sicher laden und speichern, Datenordner, Backups
 │   ├── export.py          Export als CSV und Excel
 │   ├── logic/             Rechnen und Prüfen – ohne Oberfläche, darum gut testbar
@@ -117,7 +131,8 @@ Wishlist/
 │   │   ├── loans.py       Geld verliehen / geliehen
 │   │   ├── categories.py  Kategorien und Budget
 │   │   ├── recurring.py   Wiederkehrende Einnahmen und Abos
-│   │   └── ledger.py      Kassenbuch: erfassen, bearbeiten, löschen, filtern
+│   │   ├── ledger.py      Kassenbuch: erfassen, bearbeiten, löschen, filtern
+│   │   └── accounts.py    Konten: anlegen, umbuchen, archivieren
 │   └── gui/               Oberfläche (CustomTkinter)
 │       ├── app.py         Hauptfenster: setzt die Teile zusammen (Kopfzeile, Karten, Rückgängig, Tasten)
 │       ├── wishes.py      Wunschliste und "Geld zurücklegen"
@@ -125,6 +140,7 @@ Wishlist/
 │       ├── categories.py  Tab "Kategorien"
 │       ├── loans.py       Tab "Verliehen"
 │       ├── ledger.py      Kassenbuch mit Diagramm, Filtern und Tabelle
+│       ├── accounts.py    Ansicht "Konten" und die Konto-Auswahl
 │       ├── dialogs.py     kleine Fenster (Kaufen, Backups, Bearbeiten)
 │       ├── itemlist.py    die Zeilen der Wunschliste
 │       ├── helpers.py     kleine Hilfsfunktionen
@@ -155,6 +171,5 @@ So lässt sich die Logik ohne Fenster testen.
 ## Ideen für später
 
 - „Bis wann kann ich mir das leisten?“ – Datum aus dem durchschnittlichen Sparen pro Monat
-- Mehrere Konten (Bargeld, Bank, Sparkonto) mit Umbuchungen
 - Export als CSV/PDF
 - Version fürs Handy (Web-App)
