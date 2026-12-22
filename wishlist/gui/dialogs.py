@@ -1,11 +1,17 @@
 """Die kleinen Fenster: Kaufen, Backups, Kassenbuch-Eintrag und Wunsch bearbeiten."""
 
+from datetime import date
+
 import customtkinter as ctk
 
-from ..logic import active_accounts, available_for, category_of, is_linked, price_text, source_label, to_number
+from ..logic import (
+    TRASH_DAYS, active_accounts, category_of, free_money, is_linked, price_text, source_label, to_number,
+)
 from ..storage import backup_time, list_backups, make_backup, restore_backup
 from .helpers import open_folder, plural, set_enabled, show_chf
-from .theme import BORDER, GREY_TEXT, HOVER, NEUTRAL, NEUTRAL_HOVER, RED_BORDER, RED_HOVER, RED_TEXT, TEXT
+from .theme import (
+    BORDER, CARD, GREY_TEXT, HOVER, NEUTRAL, NEUTRAL_HOVER, RED_BORDER, RED_HOVER, RED_TEXT, TEXT,
+)
 from .widgets import make_icon
 
 
@@ -44,69 +50,54 @@ class Dialog(ctk.CTkToplevel):
 
 
 class BuyDialog(Dialog):
-    """Fenster beim Kaufen: Was hat es wirklich gekostet (bei "ca."-Preisen)? Von welchem Konto?
+    """Fenster beim Kaufen: Was hat es wirklich gekostet? Bei mehreren Konten: von welchem Konto zuerst?
 
-    Kommt nur, wenn es etwas zu fragen gibt: geschätzter Preis oder mehrere Konten.
+    Der echte Preis ist schon mit dem Listenpreis ausgefüllt – kostet es gleich viel, einfach Enter drücken.
+    Das Zurückgelegte wird mitbenutzt: zuerst das vom gewählten Konto, dann das von den anderen Konten,
+    und was dann noch fehlt, kommt vom gewählten Konto.
     """
 
     def __init__(self, app, item):
         many = app.multi()
         accounts = active_accounts(app.accounts)
-        height = (300 if item.estimated else 150) + (60 + 40 * len(accounts) if many else 0)
-        super().__init__(app, "Kaufen", f"440x{height}")
+        height = 330 + (50 if item.paid > 0 else 0) + (70 + 40 * len(accounts) if many else 0)
+        super().__init__(app, "Kaufen", f"470x{height}")
         self.item_id = item.id
-        self.estimated = item.estimated
 
-        if item.estimated:
-            self.info(f"Wie viel hat {item.name} wirklich gekostet?", bold=True)
-            extra = f"\nSchon in Teilen bezahlt: {show_chf(item.paid)} CHF" if item.paid > 0 else ""
-            self.info(f"Geschätzt war: {price_text(item)} CHF{extra}\n"
-                      f"Dafür bereit (alle Konten): {show_chf(available_for(item, app.items, app.savings))} CHF\n"
-                      "Der echte Preis kommt ins Kassenbuch.")
-            self.price_entry = app.make_field(self, "Echter Preis (CHF)", "")
-            self.price_entry.insert(0, f"{item.price:.2f}")
-            self.price_entry.bind("<Return>", lambda event: self.on_save())
-            self.after(200, lambda: self.price_entry.select_range(0, "end"))
-        else:
-            self.info(f"{item.name} kaufen ({show_chf(item.remaining())} CHF)", bold=True)
+        self.info(f"Wie viel hat {item.name} wirklich gekostet?", bold=True)
+        lines = [f"Preis in der Liste: {price_text(item)} CHF"]
+        if item.paid > 0:
+            lines.append(f"Schon in Teilen bezahlt: {show_chf(item.paid)} CHF (wird abgezogen)")
+        if item.reserved > 0:
+            parts = " · ".join(f"{app.name_of(number)} {show_chf(amount)}" for number, amount in item.reserves.items())
+            lines.append(f"Zurückgelegt: {parts if many else show_chf(item.reserved)} CHF")
+        lines.append("Der echte Preis kommt ins Kassenbuch. Ist er tiefer, wird der Rest wieder frei.")
+        self.info("\n".join(lines))
 
-        # Konto wählen: ein Knopf pro Konto mit dem Geld, das dort für diesen Wunsch bereit ist
-        self.account = ctk.IntVar(value=accounts[0].id)
+        self.price_entry = app.make_field(self, "Echter Preis (CHF)", "")
+        self.price_entry.insert(0, f"{item.price:.2f}")
+        self.price_entry.bind("<Return>", lambda event: self.on_save())
+        self.after(200, lambda: (self.price_entry.focus(), self.price_entry.select_range(0, "end")))
+
+        # Konto: von welchem zuerst bezahlt wird (sein Zurückgelegtes zuerst, und ein Rest von dort)
+        start = next((number for number in item.reserves if number in [a.id for a in accounts]), accounts[0].id)
+        self.account = ctk.IntVar(value=start)
         if many:
-            self.info("Von welchem Konto bezahlst du?")
-            enough = []
+            self.info("Zuerst bezahlen von:")
             for account in accounts:
-                money = available_for(item, app.items, app.savings, account.id)
-                ok = item.estimated or money >= item.remaining() - 0.001
-                if ok:
-                    enough.append(account.id)
-                note = f"bereit: {show_chf(money)} CHF" + ("" if ok else "  ·  zu wenig")
-                button = ctk.CTkRadioButton(self, text=f"{account.name}   ({note})", variable=self.account,
-                                            value=account.id, state="normal" if ok else "disabled")
-                button.pack(anchor="w", padx=16, pady=(8, 0))
-            # Vorschlag: wo das Zurückgelegte liegt, sonst das erste Konto mit genug Geld
-            if item.account in enough:
-                self.account.set(item.account)
-            elif enough:
-                self.account.set(enough[0])
-            else:
-                self.info("Kein Konto hat allein genug. Buche zuerst unter „Konten“ Geld um.")
-        self.error = ctk.CTkLabel(self, text="", text_color=RED_TEXT, wraplength=400, justify="left", anchor="w")
-        self.error.pack(fill="x", padx=12, pady=(6, 0))
+                free = round(free_money(app.items, app.savings, account.id), 2)
+                own = item.reserved_on(account.id)
+                note = (f"zurückgelegt {show_chf(own)} · " if own else "") + f"frei {show_chf(free)}"
+                ctk.CTkRadioButton(self, text=f"{account.name}   ({note})", variable=self.account,
+                                   value=account.id).pack(anchor="w", padx=16, pady=(8, 0))
         self.add_buttons("Kauf bestätigen", self.on_save)
 
     def on_save(self):
-        price = None
-        if self.estimated:
-            self.app.clear_field_error(self.price_entry)
-            price = self.price_entry.get()
+        self.app.clear_field_error(self.price_entry)
         try:
-            self.app.buy(self.item_id, price, self.account.get())
+            self.app.buy(self.item_id, self.price_entry.get(), self.account.get())
         except ValueError as error:
-            if self.estimated:
-                self.app.show_field_error(self.price_entry, str(error))
-            else:
-                self.error.configure(text="⚠ " + str(error))
+            self.app.show_field_error(self.price_entry, str(error))
             return
         self.destroy()
 
@@ -198,7 +189,7 @@ class EntryDialog(Dialog):
         self.index = index
         saving = app.savings[index]
         # Käufe, Teilzahlungen, Verliehenes und Umbuchungen gehören zu etwas: Betrag und Quelle bleiben fest
-        self.linked = is_linked(saving)
+        self.linked = is_linked(saving) and saving.source != "start"   # Startbetrag: Betrag änderbar
 
         self.date_entry = app.make_field(self, "Datum", "TT.MM.JJJJ")
         self.date_entry.insert(0, saving.date.strftime("%d.%m.%Y"))
@@ -223,7 +214,13 @@ class EntryDialog(Dialog):
             self.account_picker.menu.configure(state="disabled", values=[app.name_of(saving.account)])
             self.account_picker.menu.set(app.name_of(saving.account))
 
-        if self.linked:
+        if saving.source == "start":   # Startbetrag: nur Betrag (und Datum/Notiz) änderbar
+            for widget in (self.type_switch, self.source_entry):
+                widget.configure(state="disabled")
+            ctk.CTkLabel(self, text="Startbetrag: Du kannst den Betrag korrigieren. Art und Konto bleiben so.",
+                         text_color=GREY_TEXT, wraplength=370, justify="left", anchor="w",
+                         font=ctk.CTkFont(size=13)).pack(fill="x", padx=10, pady=(10, 0))
+        if self.linked and saving.source != "start":
             for widget in (self.type_switch, self.amount_entry, self.source_entry):
                 widget.configure(state="disabled")
             ctk.CTkLabel(self, text="Dieser Eintrag gehört zu einem Wunsch, zu verliehenem Geld oder zu einer "
@@ -388,3 +385,89 @@ def account_picker(window, app, account_id):
     picker.set_accounts(app.accounts)
     picker.set_id(account_id)
     return picker
+
+
+class DeleteDialog(Dialog):
+    """Nachfrage vor dem Löschen eines Wunsches. Er kommt in den Papierkorb (30 Tage)."""
+
+    def __init__(self, app, item):
+        super().__init__(app, "Wunsch löschen", "420x250")
+        self.item_id = item.id
+        self.info(f"„{item.name}“ löschen?", bold=True)
+        text = f"Der Wunsch kommt in den Papierkorb. Dort kannst du ihn {TRASH_DAYS} Tage lang wiederherstellen."
+        if item.reserved > 0 and not item.bought:
+            text += f"\n\nDie {show_chf(item.reserved)} CHF, die dafür zurückgelegt sind, werden wieder frei."
+        self.info(text)
+        self.add_buttons("Löschen", self.on_save)
+        self.bind("<Return>", lambda event: self.on_save())
+
+    def on_save(self):
+        self.app.delete_wish(self.item_id)
+        self.destroy()
+
+
+class TrashDialog(Dialog):
+    """Papierkorb: gelöschte Wünsche wiederherstellen oder endgültig löschen."""
+
+    def __init__(self, app):
+        super().__init__(app, "Papierkorb", "520x480")
+        self.info(f"Gelöschte Wünsche bleiben {TRASH_DAYS} Tage hier, dann sind sie weg.", bold=False)
+        self.list = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.list.pack(fill="both", expand=True, padx=10, pady=(6, 0))
+        buttons = ctk.CTkFrame(self, fg_color="transparent")
+        buttons.pack(fill="x", side="bottom", padx=10, pady=14)
+        ctk.CTkButton(buttons, text="Schliessen", command=self.destroy, height=40, text_color=TEXT,
+                      fg_color=NEUTRAL, hover_color=NEUTRAL_HOVER).pack(side="right")
+        self.fill()
+
+    def fill(self):
+        for child in self.list.winfo_children():
+            child.destroy()
+        trash = sorted(self.app.trash, key=lambda item: item.deleted_on or date.min, reverse=True)
+        if not trash:
+            ctk.CTkLabel(self.list, text="Der Papierkorb ist leer.", text_color=GREY_TEXT).pack(pady=20)
+        for item in trash:
+            row = ctk.CTkFrame(self.list, fg_color=CARD)
+            row.pack(fill="x", pady=3)
+            when = item.deleted_on.strftime("%d.%m.%Y") if item.deleted_on else "?"
+            ctk.CTkLabel(row, text=f"{item.name}  ·  {price_text(item)} CHF\ngelöscht am {when}", justify="left",
+                         anchor="w").pack(side="left", padx=10, pady=6, fill="x", expand=True)
+            ctk.CTkButton(row, text="Endgültig löschen", width=130, height=30, fg_color="transparent",
+                          border_width=1, border_color=RED_BORDER, text_color=RED_TEXT, hover_color=RED_HOVER,
+                          command=lambda i=item.id: self.forever(i)).pack(side="right", padx=(4, 8))
+            ctk.CTkButton(row, text="Wiederherstellen", width=130, height=30,
+                          command=lambda i=item.id: self.restore(i)).pack(side="right")
+
+    def restore(self, item_id):
+        self.app.restore_wish(item_id)
+        self.fill()
+
+    def forever(self, item_id):
+        self.app.delete_wish_forever(item_id)
+        self.fill()
+
+
+class ChooseAccountDialog(Dialog):
+    """Ein Konto auswählen (z.B. wohin eine Rückzahlung kommt). on_ok(konto_id) wird aufgerufen."""
+
+    def __init__(self, app, title, question, default, on_ok):
+        accounts = active_accounts(app.accounts)
+        super().__init__(app, title, f"420x{190 + 40 * len(accounts)}")
+        self.on_ok = on_ok
+        self.info(question, bold=True)
+        self.account = ctk.IntVar(value=default if default in [a.id for a in accounts] else accounts[0].id)
+        for account in accounts:
+            ctk.CTkRadioButton(self, text=account.name, variable=self.account, value=account.id).pack(
+                anchor="w", padx=16, pady=(8, 0))
+        self.error = ctk.CTkLabel(self, text="", text_color=RED_TEXT, wraplength=380, justify="left", anchor="w")
+        self.error.pack(fill="x", padx=12, pady=(6, 0))
+        self.add_buttons("OK", self.on_save)
+        self.bind("<Return>", lambda event: self.on_save())
+
+    def on_save(self):
+        try:
+            self.on_ok(self.account.get())
+        except ValueError as error:
+            self.error.configure(text="⚠ " + str(error))
+            return
+        self.destroy()

@@ -66,15 +66,20 @@ def edit_saving(items, savings, index, day, amount, source, note="", category=""
         raise ValueError("Diesen Eintrag gibt es nicht.")
     saving = savings[index]
     day = parse_day(day) if not isinstance(day, date) else day
-    linked = is_linked(saving)
-    new_account = saving.account if linked or account is None else account
+    linked = is_linked(saving) and saving.source != "start"    # beim Startbetrag darf man den Betrag ändern
+    new_account = saving.account if is_linked(saving) or account is None else account
     if linked:
         amount, source = saving.amount, saving.source
     else:
         amount = to_number(amount, "Betrag")
         if amount == 0:
             raise ValueError("Betrag darf nicht 0 sein.")
-        source = check_text(source, "Quelle")
+        if saving.source == "start":     # Startbetrag: nur der Betrag ist änderbar, er muss positiv sein
+            if amount < 0:
+                raise ValueError("Betrag: Der Startbetrag muss grösser als 0 sein (sonst den Eintrag löschen).")
+            source = "start"
+        else:
+            source = check_text(source, "Quelle")
         money_after = round(balance(savings) - saving.amount + amount, 2)
         if money_after < 0:
             raise ValueError(f"Betrag: Dann wäre der Kontostand {chf(money_after)} CHF.")
@@ -82,7 +87,7 @@ def edit_saving(items, savings, index, day, amount, source, note="", category=""
             raise ValueError("Betrag: Dann wäre weniger Geld da, als für Wünsche zurückgelegt ist.")
         # Auch jedes einzelne Konto muss stimmen: zur Probe mit einer geänderten Kopie rechnen
         trial = [Saving(saving.date, amount, source, account=new_account) if s is saving else s for s in savings]
-        problem = account_problem(items, trial, names)
+        problem = account_problem(items, trial, names, before=savings)
         if problem:
             raise ValueError("Betrag: " + problem)
 
@@ -155,9 +160,22 @@ def delete_saving(items, savings, index, loans=None, names=None):
     if loan is not None and saving.source in ("lent", "borrowed"):
         return delete_loan(items, savings, loans, loan, names)
     partner = transfer_partner(savings, saving)
+    if saving.source == "bought" and saving.ref.startswith("buy:"):
+        # Ein Kauf von mehreren Konten hat mehrere Zeilen (gleiche ref) – sie gehören zusammen
+        rest = [s for s in savings if s.ref != saving.ref]
+        problem = account_problem(items, rest, names, before=savings)
+        if problem:
+            raise ValueError("Geht nicht: " + problem)
+        item = wish_of(items, saving)
+        savings[:] = rest
+        if item is None:
+            return ""
+        item.bought = False
+        item.bought_on = None
+        return f"{item.name} ist wieder offen"
     if partner is not None:
         rest = [s for s in savings if s is not saving and s is not partner]
-        problem = account_problem(items, rest, names)
+        problem = account_problem(items, rest, names, before=savings)
         if problem:
             raise ValueError("Geht nicht: " + problem)
         savings[:] = rest
@@ -167,7 +185,7 @@ def delete_saving(items, savings, index, loans=None, names=None):
         raise ValueError(f"Geht nicht: Der Kontostand wäre danach {chf(money_after)} CHF.")
     if money_after < round(reserved_total(items), 2):
         raise ValueError("Geht nicht: Dann wäre weniger Geld da, als für Wünsche zurückgelegt ist.")
-    problem = account_problem(items, savings[:index] + savings[index + 1:], names)
+    problem = account_problem(items, savings[:index] + savings[index + 1:], names, before=savings)
     if problem:
         raise ValueError("Geht nicht: " + problem)
 

@@ -6,6 +6,7 @@ import customtkinter as ctk
 
 from ..logic import lend_money, loan_totals, repay_loan, reserved_total
 from .accounts import AccountPicker
+from .dialogs import ChooseAccountDialog
 from .helpers import clear_entry, show_chf
 from .theme import GREEN, GREY_TEXT, ORANGE, PANEL, ROW_ODD
 from .widgets import make_icon
@@ -117,17 +118,28 @@ class LoansMixin:
         else:
             self.done(before, f"{show_chf(loan.amount)} CHF von {loan.person} geliehen")
 
-    def on_repay(self, loan, entry):
-        """Rückzahlung (ganz oder teilweise)."""
-        before = self.snapshot()
+    def on_repay(self, loan, entry, account=None):
+        """Rückzahlung (ganz oder teilweise). Bei mehreren Konten wird zuerst gefragt: welches Konto?"""
+        if account is None and self.multi():
+            text = entry.get()
+            question = ("Auf welches Konto kommt das Geld?" if loan.kind == "lent"
+                        else "Von welchem Konto zahlst du zurück?")
+            ChooseAccountDialog(self, "Rückzahlung", question, loan.account,
+                                lambda chosen: self.repay_on(loan, entry, text, chosen))
+            return
         try:
-            amount = repay_loan(self.loans, self.savings, loan.id, entry.get(),
-                                reserved=reserved_total(self.items, loan.account))
+            self.repay_on(loan, entry, entry.get(), account or loan.account)
         except ValueError as error:
             self.show_toast(str(error), ok=False)
-            return
+
+    def repay_on(self, loan, entry, text, account):
+        """Die Rückzahlung wirklich eintragen. Wirft ValueError (das Fenster zeigt ihn an)."""
+        before = self.snapshot()
+        amount = repay_loan(self.loans, self.savings, loan.id, text,
+                            reserved=reserved_total(self.items, account), account=account)
         loan = next(l for l in self.loans if l.id == loan.id)
         rest = loan.open_amount()
         what = (f"{show_chf(amount)} CHF von {loan.person} zurückbekommen" if loan.kind == "lent"
                 else f"{show_chf(amount)} CHF an {loan.person} zurückbezahlt")
-        self.done(before, what + (f" · noch {show_chf(rest)} offen" if rest else " · erledigt ✓"))
+        where = f" ({self.name_of(account)})" if self.multi() else ""
+        self.done(before, what + where + (f" · noch {show_chf(rest)} offen" if rest else " · erledigt ✓"))

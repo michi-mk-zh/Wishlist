@@ -33,8 +33,9 @@ def missing(items, savings):
 
 def reserved_total(items, account=None):
     """Wie viel Geld für offene Wünsche zurückgelegt ist (insgesamt oder auf einem Konto)."""
-    return sum(item.reserved for item in items
-               if not item.bought and (account is None or item.account == account))
+    if account is None:
+        return sum(item.reserved for item in items if not item.bought)
+    return sum(item.reserved_on(account) for item in items if not item.bought)
 
 
 def free_money(items, savings, account=None):
@@ -45,12 +46,11 @@ def free_money(items, savings, account=None):
 def available_for(item, items, savings, account=None):
     """So viel Geld steht für diesen Wunsch bereit: das freie Geld + was für ihn zurückgelegt ist.
 
-    Mit account: nur auf diesem Konto. Das Zurückgelegte zählt nur, wenn es auch auf diesem Konto liegt.
+    Mit account: nur auf diesem Konto. Vom Zurückgelegten zählt nur, was auf diesem Konto liegt.
     """
     if account is None:
         return round(free_money(items, savings) + item.reserved, 2)
-    own = item.reserved if item.account == account else 0.0
-    return round(free_money(items, savings, account) + own, 2)
+    return round(free_money(items, savings, account) + item.reserved_on(account), 2)
 
 
 def insert_saving(savings, saving):
@@ -72,14 +72,24 @@ def check_free_money(savings, amount, reserved, account=None):
         raise ValueError(f"Betrag: So viel Geld ist nicht frei – frei sind {chf(free)} CHF.")
 
 
-def account_problem(items, savings, names=None):
+def shortfall(items, savings, account):
+    """Wie viel auf einem Konto fehlt: unter 0 oder weniger als zurückgelegt (0 = alles gut)."""
+    money = balance(savings, account)
+    return round(max(0.0, -money, reserved_total(items, account) - money), 2)
+
+
+def account_problem(items, savings, names=None, before=None):
     """Prüft jedes Konto: nie unter 0 und nie weniger, als dort für Wünsche zurückgelegt ist.
 
     Gibt None zurück, wenn alles stimmt – sonst eine Meldung.
     names: {id: Name} für verständliche Meldungen (sonst "Konto 2").
+    before: die Einträge VOR der Änderung. Dann zählt nur, wenn ein Konto schlechter wird –
+    ein Konto, das schon im Minus war (z.B. durch ein Abo), blockiert so nicht alles andere.
     """
-    ids = sorted({s.account for s in savings} | {item.account for item in items if item.account})
+    ids = sorted({s.account for s in savings} | {account for item in items for account in item.reserves})
     for account in ids:
+        if before is not None and shortfall(items, savings, account) <= shortfall(items, before, account):
+            continue
         name = (names or {}).get(account, f"Konto {account}")
         money = round(balance(savings, account), 2)
         if money < 0:

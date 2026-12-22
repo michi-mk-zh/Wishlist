@@ -33,11 +33,19 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Ansicht „Konten“:** Stand pro Konto, was dort zurückgelegt ist, neues Konto mit Startbetrag
 - **Umbuchen:** Geld zwischen den eigenen Konten verschieben (z.B. Bancomat) – zählt nicht als Einnahme oder Ausgabe
 - **Konto wählen** beim Geld erfassen, bei Wiederkehrendem, beim Verleihen und beim Kaufen eines Wunsches
-- **Zurücklegen pro Konto:** das Geld für einen Wunsch liegt auf einem bestimmten Konto
+- **Zurücklegen von mehreren Konten:** z.B. 2'000 auf Kasse + 2'000 auf dem Sparkonto für denselben Wunsch
+- **Kaufen fragt immer nach dem echten Preis** (ausgefüllt mit dem Listenpreis) und bei mehreren Konten, von welchem zuerst bezahlt wird
+- **Umbuchen mit „Zurückgelegtes mitnehmen“:** Geld samt Reservierung auf ein anderes Konto schieben
+- **Status „umbuchen nötig“:** das Geld reicht zusammen, aber kein Konto allein
 - **Kein Konto kann ins Minus**
 - **Archivieren statt löschen:** Restgeld, Zurückgelegtes und Wiederkehrendes gehen auf ein anderes Konto, die alten Einträge bleiben
 - **Kassenbuch:** Spalte „Konto“ und Filter nach Konto, auch für die Diagramme; der Export hat eine Spalte „Konto“
 - **Alte Daten:** beim ersten Start von v1.1 kommt alles automatisch auf das Konto „Mein Konto“
+- **Warnung beim Start**, wenn ein Konto im Minus ist (z.B. durch ein automatisches Abo)
+
+### Sicher löschen (neu in v1.1)
+- **Nachfrage vor dem Löschen** eines Wunsches (auch bei der Taste Entf)
+- **Papierkorb:** gelöschte Wünsche bleiben 30 Tage und lassen sich wiederherstellen
 
 ### Kassenbuch
 - **Diagramm:** Einnahmen und Ausgaben der letzten 6 Monate als Balken, der Kontostand als Linie oder ein Kreisdiagramm „Wohin geht mein Geld?“ (Klick auf eine Kategorie zeigt die Einträge dazu)
@@ -89,6 +97,7 @@ Alles liegt im Ordner `.wishlist` im Benutzerverzeichnis (unter Windows z.B. `C:
 | `recurring.csv` | Wiederkehrendes: Betrag (+ Einnahme / − Abo), Quelle, jede Woche / jeden Monat, nächstes Datum, Kategorie, pausiert |
 | `loans.csv` | verliehenes und geliehenes Geld: Person, Betrag, Datum, schon zurückbezahlt, Konto |
 | `accounts.csv` | die Konten: Name, Art (Bank, Spar, Bargeld, Andere), archiviert |
+| `trash.csv` | der Papierkorb: gelöschte Wünsche mit Datum (nach 30 Tagen weg) |
 | `settings.json` | Einstellungen (hell oder dunkel) und die Budgets pro Kategorie |
 | `backup/` | die letzten 10 Backups, ein Ordner pro Start |
 
@@ -101,7 +110,7 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-172 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+187 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
 Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten, mehrere Konten und Umbuchen)
 und für Speichern, Laden, Backups und Export.
 

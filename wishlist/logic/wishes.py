@@ -4,7 +4,7 @@ from datetime import date
 
 from ..models import Item, Saving
 from .checks import to_number, check_text, parse_due, check_link, check_priority, chf
-from .money import balance, available_for
+from .money import balance, available_for, free_money
 
 
 def add_item(items, name, price, priority, note="", for_whom="", estimated=False, due="", link="", category=""):
@@ -32,18 +32,58 @@ def add_item(items, name, price, priority, note="", for_whom="", estimated=False
     return new_id
 
 
-def delete_item(items, item_id):
-    """Löscht den Wunsch mit dieser ID. Gibt False zurück, wenn es ihn nicht gibt."""
+def delete_item(items, item_id, trash=None, today=None):
+    """Löscht den Wunsch mit dieser ID. Gibt False zurück, wenn es ihn nicht gibt.
+
+    trash: Liste für den Papierkorb – dann kommt der Wunsch dorthin (mit Datum) statt ganz weg.
+    Zurückgelegtes Geld wird dabei frei.
+    """
     for item in items:
         if item.id == item_id:
             items.remove(item)
+            if trash is not None:
+                item.clear_reserves()
+                item.deleted_on = today or date.today()
+                trash.append(item)
             return True
     return False
 
 
+TRASH_DAYS = 30   # so lange bleibt ein gelöschter Wunsch im Papierkorb
+
+
+def restore_item(items, trash, item_id):
+    """Holt einen Wunsch aus dem Papierkorb zurück. Gibt ihn zurück.
+
+    Hat inzwischen ein anderer Wunsch dieselbe Nummer, bekommt er eine neue.
+    """
+    for item in trash:
+        if item.id == item_id:
+            trash.remove(item)
+            item.deleted_on = None
+            if any(other.id == item.id for other in items):
+                item.id = max(other.id for other in items) + 1
+            items.append(item)
+            return item
+    raise ValueError("Diesen Wunsch gibt es im Papierkorb nicht.")
+
+
+def delete_forever(trash, item_id):
+    """Löscht einen Wunsch endgültig aus dem Papierkorb."""
+    trash[:] = [item for item in trash if item.id != item_id]
+
+
+def empty_old_trash(trash, today=None, days=TRASH_DAYS):
+    """Wirft alles weg, was länger als `days` Tage im Papierkorb ist. Gibt die Anzahl zurück."""
+    today = today or date.today()
+    old = [item for item in trash if item.deleted_on and (today - item.deleted_on).days > days]
+    trash[:] = [item for item in trash if item not in old]
+    return len(old)
+
+
 def pick_account(item, account):
-    """Von welchem Konto bezahlt wird: das gewählte, sonst das mit dem Zurückgelegten, sonst Konto 1."""
-    return account or item.account or 1
+    """Welches Konto: das gewählte, sonst das erste mit Zurückgelegtem, sonst Konto 1."""
+    return account or next(iter(item.reserves), 1)
 
 
 def mark_bought(items, savings, item_id, real_price=None, account=None):
@@ -51,8 +91,9 @@ def mark_bought(items, savings, item_id, real_price=None, account=None):
 
     real_price: der echte Preis an der Kasse (wichtig bei geschätzten Preisen).
     Leer lassen = der Preis aus der Liste.
-    account: von welchem Konto bezahlt wird (siehe pick_account).
-    Das zurückgelegte Geld für diesen Wunsch wird dabei "aufgebraucht".
+    Bezahlt wird zuerst mit dem Zurückgelegten – von jedem Konto, auf dem etwas liegt –
+    und was dann noch fehlt vom Konto `account` (siehe pick_account).
+    Pro Konto gibt es eine Zeile im Kassenbuch; alle haben dieselbe ref ("buy:<id>").
 
     Wirft einen ValueError, wenn das Geld nicht reicht (kein Konto darf negativ werden).
     """
@@ -67,24 +108,33 @@ def mark_bought(items, savings, item_id, real_price=None, account=None):
             to_pay = round(price - item.paid, 2)   # Teilzahlungen sind schon im Kassenbuch
             if to_pay < 0:
                 raise ValueError(f"Preis: Es wurden schon {chf(item.paid)} CHF bezahlt – mehr als dieser Preis.")
-            money = available_for(item, items, savings, account)
-            if to_pay > money:
-                raise ValueError(f"Dafür reicht das Geld nicht: Es fehlen noch {chf(to_pay - money)} CHF.")
+            parts = {}                             # Konto -> Betrag
+            rest = to_pay
+            order = [account] + [a for a in item.reserves if a != account]
+            for number in order:                  # zuerst das Zurückgelegte
+                take = min(item.reserved_on(number), rest)
+                if take > 0:
+                    parts[number] = round(take, 2)
+                    rest = round(rest - take, 2)
+            if rest > 0:                          # der Rest vom gewählten Konto
+                free = round(free_money(items, savings, account), 2)
+                if rest > free:
+                    raise ValueError(f"Dafür reicht das Geld nicht: Es fehlen noch {chf(rest - free)} CHF.")
+                parts[account] = round(parts.get(account, 0) + rest, 2)
             item.price = price
             item.estimated = False   # jetzt kennen wir den echten Preis
-            item.reserved = 0.0      # das zurückgelegte Geld ist jetzt ausgegeben
-            item.account = 0
+            item.clear_reserves()    # das zurückgelegte Geld ist jetzt ausgegeben (oder wieder frei)
             item.bought = True
             item.bought_on = date.today()
-            if to_pay > 0:
-                savings.append(Saving(date.today(), -to_pay, "bought", item.name, category=item.category,
-                                      account=account))
+            for number, amount in parts.items():
+                savings.append(Saving(date.today(), -amount, "bought", item.name, category=item.category,
+                                      ref=f"buy:{item.id}", account=number))
             return True
     return False
 
 
 def unmark_bought(items, savings, item_id):
-    """Macht einen Kauf rückgängig: Wunsch wieder offen, Ausgabe aus dem Kassenbuch entfernt.
+    """Macht einen Kauf rückgängig: Wunsch wieder offen, Ausgabe(n) aus dem Kassenbuch entfernt.
 
     Gibt False zurück, wenn es den Wunsch nicht gibt oder er gar nicht gekauft ist.
     """
@@ -92,7 +142,11 @@ def unmark_bought(items, savings, item_id):
         if item.id == item_id and item.bought:
             item.bought = False
             item.bought_on = None
-            # Die passende Ausgabe suchen – von hinten, damit die neueste gefunden wird
+            ref = f"buy:{item.id}"
+            if any(saving.ref == ref for saving in savings):   # neu: alle Zeilen dieses Kaufs
+                savings[:] = [saving for saving in savings if saving.ref != ref]
+                return True
+            # Ältere Käufe ohne ref: die passende Ausgabe suchen – von hinten, damit die neueste gefunden wird
             for saving in reversed(savings):
                 if saving.source == "bought" and saving.note == item.name and saving.amount == -item.remaining():
                     savings.remove(saving)
@@ -137,9 +191,7 @@ def edit_item(items, item_id, name, price, priority, note="", for_whom=None, est
             if category is not None:
                 item.category = str(category).strip()
             # Wird der Wunsch billiger, darf nicht mehr zurückgelegt sein als er kostet
-            item.reserved = min(item.reserved, item.remaining())
-            if item.reserved <= 0:
-                item.account = 0
+            item.shrink_reserves(item.remaining())
             return True
     return False
 
@@ -175,6 +227,17 @@ def item_status(item, savings, items=()):
     return f"fehlt {chf(item.remaining() - money)}"
 
 
+def needs_transfer(item, items, savings, account_ids):
+    """True, wenn das Geld zusammen reicht, aber kein Konto allein den Rest (ohne Zurückgelegtes) hat.
+
+    Dann muss man vor dem Kaufen umbuchen. account_ids: die aktiven Konten.
+    """
+    rest = round(item.remaining() - item.reserved, 2)
+    if item.bought or rest <= 0 or len(account_ids) < 2:
+        return False
+    return all(round(free_money(items, savings, account), 2) < rest for account in account_ids)
+
+
 def now_affordable(items, savings):
     """Namen aller offenen Wünsche, die man sich jetzt leisten kann – wichtigste zuerst."""
     affordable_items = []
@@ -185,10 +248,9 @@ def now_affordable(items, savings):
 
 
 def reserve(items, savings, item_id, amount, account=None):
-    """Legt für einen Wunsch ZUSÄTZLICH Geld zurück (z.B. +20). Gibt den neuen Gesamtbetrag zurück.
+    """Legt für einen Wunsch ZUSÄTZLICH Geld zurück (z.B. +20) – auf dem Konto `account`.
 
-    account: auf welchem Konto (leer = dort, wo schon etwas liegt, sonst Konto 1).
-
+    Ein Wunsch kann Zurückgelegtes auf mehreren Konten haben. Gibt den neuen Gesamtbetrag zurück.
     Wirft einen ValueError, wenn der Betrag ungültig ist oder nicht genug freies Geld da ist.
     """
     amount = to_number(amount, "Betrag")
@@ -196,28 +258,33 @@ def reserve(items, savings, item_id, amount, account=None):
         raise ValueError("Betrag muss grösser als 0 sein.")
     for item in items:
         if item.id == item_id and not item.bought:
-            reserve_money(items, savings, item_id, round(item.reserved + amount, 2), account)
+            account = pick_account(item, account)
+            reserve_money(items, savings, item_id, round(item.reserved_on(account) + amount, 2), account)
             return item.reserved
     raise ValueError("Diesen offenen Wunsch gibt es nicht.")
 
 
-def release(items, item_id):
-    """Gibt das zurückgelegte Geld eines Wunsches wieder frei. Gibt den freigegebenen Betrag zurück."""
+def release(items, item_id, account=None):
+    """Gibt das zurückgelegte Geld eines Wunsches wieder frei (account=None: von allen Konten).
+
+    Gibt den freigegebenen Betrag zurück.
+    """
     for item in items:
         if item.id == item_id:
-            amount = item.reserved
-            item.reserved = 0.0
-            item.account = 0
+            if account is None:
+                amount = item.reserved
+                item.clear_reserves()
+            else:
+                amount = item.reserved_on(account)
+                item.set_reserve(account, 0)
             return amount
     return 0.0
 
 
 def reserve_money(items, savings, item_id, amount, account=None):
-    """Legt für einen Wunsch Geld zurück (amount = neuer Gesamtbetrag, 0 = alles freigeben).
+    """Legt für einen Wunsch Geld auf einem Konto zurück (amount = neuer Betrag auf DIESEM Konto, 0 = dort frei).
 
     Das Geld bleibt im Kontostand, ist aber für andere Ausgaben gesperrt.
-    Es liegt auf EINEM Konto: Ist schon etwas auf einem anderen Konto zurückgelegt, muss man es
-    zuerst freigeben.
     Gibt False zurück, wenn es den (offenen) Wunsch nicht gibt.
     Wirft einen ValueError, wenn der Betrag ungültig ist oder nicht genug freies Geld da ist.
     """
@@ -227,18 +294,15 @@ def reserve_money(items, savings, item_id, amount, account=None):
     for item in items:
         if item.id == item_id and not item.bought:
             account = pick_account(item, account)
-            if item.reserved > 0 and item.account and item.account != account:
-                raise ValueError("Konto: Das Geld für diesen Wunsch liegt schon auf einem anderen Konto. "
-                                 "Wähle dieses Konto oder gib das Geld zuerst frei.")
-            if amount > item.remaining():
+            own = item.reserved_on(account)
+            elsewhere = round(item.reserved - own, 2)        # was auf den anderen Konten liegt
+            if elsewhere + amount > item.remaining() + 0.001:
                 raise ValueError(f"Mehr als der Preis ({chf(item.remaining())} CHF) braucht es nicht – "
                                  f"noch möglich: {chf(item.remaining() - item.reserved)} CHF.")
             money = available_for(item, items, savings, account)
-            if amount > money:
-                own = item.reserved if item.account == account else 0.0
+            if amount > money + 0.001:
                 raise ValueError(f"So viel Geld ist nicht frei: Frei sind nur {chf(money - own)} CHF.")
-            item.reserved = amount
-            item.account = account if amount > 0 else 0
+            item.set_reserve(account, amount)
             return True
     return False
 
@@ -248,7 +312,7 @@ def pay_part(items, savings, item_id, amount, note="", account=None):
 
     Das Geld kommt zuerst aus dem, was für diesen Wunsch zurückgelegt ist,
     der Rest aus dem freien Geld. Die Ausgabe kommt ins Kassenbuch (Quelle "paid").
-    account: von welchem Konto. Das Zurückgelegte hilft nur, wenn es auf diesem Konto liegt.
+    account: von welchem Konto. Vom Zurückgelegten hilft nur, was auf diesem Konto liegt.
     Gibt zurück, wie viel danach noch zurückgelegt ist.
     """
     amount = to_number(amount, "Betrag")
@@ -264,10 +328,8 @@ def pay_part(items, savings, item_id, amount, note="", account=None):
             money = available_for(item, items, savings, account)   # zurückgelegt + frei
             if amount > money:
                 raise ValueError(f"Betrag: So viel Geld ist nicht da – möglich sind {chf(money)} CHF.")
-            from_reserve = min(item.reserved, amount) if item.account == account else 0.0
-            item.reserved = round(item.reserved - from_reserve, 2)
-            if item.reserved <= 0:
-                item.account = 0
+            from_reserve = min(item.reserved_on(account), amount)   # nur was auf diesem Konto liegt
+            item.set_reserve(account, item.reserved_on(account) - from_reserve)
             item.paid = round(item.paid + amount, 2)
             text = item.name + (f" – {str(note).strip()}" if str(note).strip() else "")
             savings.append(Saving(date.today(), -amount, "paid", text, category=item.category, account=account))
@@ -288,8 +350,7 @@ def finish_item(items, item_id):
             freed = item.reserved
             item.price = item.paid if item.paid > 0 else item.price
             item.estimated = False
-            item.reserved = 0.0
-            item.account = 0
+            item.clear_reserves()
             item.bought = True
             item.bought_on = date.today()
             return freed

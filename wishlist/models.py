@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 
@@ -19,11 +19,12 @@ class Item:
     bought_on: date | None = None  # wann gekauft
     paid: float = 0.0            # schon in Teilen bezahlt (z.B. Anzahlung, Fahrlektionen)
     category: str = ""           # z.B. "Töff" – Käufe und Teilzahlungen bekommen dann diese Kategorie
-    account: int = 0             # auf diesem Konto liegt das zurückgelegte Geld (0 = nichts zurückgelegt)
+    reserves: dict = field(default_factory=dict)   # wo das Zurückgelegte liegt: {Konto-id: Betrag}
+    deleted_on: date | None = None   # nur im Papierkorb (trash.csv): wann gelöscht
 
     # Die Spalten in items.csv (in dieser Reihenfolge)
     FIELDS = ["id", "item", "price", "priority", "bought", "note", "for", "reserved", "estimated", "due",
-              "link", "bought_on", "paid", "category", "reserve_account"]
+              "link", "bought_on", "paid", "category", "reserves", "deleted_on"]
 
     @classmethod
     def from_row(cls, row):
@@ -33,8 +34,15 @@ class Item:
         in denen es "for", "reserved" und "estimated" noch gar nicht gibt.
         """
         reserved = float(row.get("reserved") or 0)
-        # Alte Dateien ohne Spalte: Zurückgelegtes liegt auf dem ersten Konto
-        account = int(row.get("reserve_account") or (1 if reserved > 0 else 0))
+        # "reserves" sieht so aus: "1:2000.00;2:500.00" (Konto 1: 2000, Konto 2: 500).
+        # Alte Dateien ohne diese Spalte: alles Zurückgelegte liegt auf dem ersten Konto (siehe __post_init__).
+        reserves = {}
+        for part in (row.get("reserves") or "").split(";"):
+            if part.strip():
+                account, amount = part.split(":")
+                reserves[int(account)] = float(amount)
+        if not reserves and reserved > 0 and row.get("reserve_account"):
+            reserves = {int(row["reserve_account"]): reserved}   # Format der ersten v1.1-Version
         return cls(
             id=int(row["id"]),
             name=row["item"],
@@ -50,7 +58,8 @@ class Item:
             bought_on=date.fromisoformat(row["bought_on"]) if row.get("bought_on") else None,
             paid=float(row.get("paid") or 0),
             category=row.get("category") or "",
-            account=account,
+            reserves=reserves,
+            deleted_on=date.fromisoformat(row["deleted_on"]) if row.get("deleted_on") else None,
         )
 
     def to_row(self):
@@ -70,13 +79,43 @@ class Item:
             "bought_on": self.bought_on.isoformat() if self.bought_on else "",
             "paid": f"{self.paid:.2f}",
             "category": self.category,
-            "reserve_account": str(self.account) if self.account else "",
+            "reserves": ";".join(f"{account}:{amount:.2f}" for account, amount in self.reserves.items()),
+            "deleted_on": self.deleted_on.isoformat() if self.deleted_on else "",
         }
 
     def __post_init__(self):
         # Zurückgelegtes Geld ohne Konto (alte Daten, Tests): liegt auf dem ersten Konto
-        if self.reserved > 0 and not self.account:
-            self.account = 1
+        if self.reserved > 0 and not self.reserves:
+            self.reserves = {1: self.reserved}
+        self.reserved = round(sum(self.reserves.values()), 2)
+
+    def reserved_on(self, account):
+        """Wie viel für diesen Wunsch auf einem Konto zurückgelegt ist."""
+        return self.reserves.get(account, 0.0)
+
+    def set_reserve(self, account, amount):
+        """Zurückgelegtes auf einem Konto setzen (0 = dort nichts mehr). Die Summe "reserved" stimmt danach."""
+        amount = round(amount, 2)
+        if amount > 0:
+            self.reserves[account] = amount
+        else:
+            self.reserves.pop(account, None)
+        self.reserved = round(sum(self.reserves.values()), 2)
+
+    def clear_reserves(self):
+        """Alles Zurückgelegte weg (gekauft, erledigt oder freigegeben)."""
+        self.reserves = {}
+        self.reserved = 0.0
+
+    def shrink_reserves(self, limit):
+        """Höchstens `limit` zurückgelegt lassen – das Zuviel wird zuerst beim zuletzt genannten Konto abgezogen."""
+        over = round(self.reserved - limit, 2)
+        for account in reversed(list(self.reserves)):
+            if over <= 0:
+                break
+            take = min(over, self.reserves[account])
+            self.set_reserve(account, self.reserves[account] - take)
+            over = round(over - take, 2)
 
     def remaining(self):
         """Was noch zu bezahlen ist: Preis minus das, was schon in Teilen bezahlt wurde."""

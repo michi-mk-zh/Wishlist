@@ -6,7 +6,8 @@ from datetime import datetime
 
 from .models import Account, Item, Loan, Recurring, Saving
 
-DATA_FILES = ("items.csv", "savings.csv", "recurring.csv", "loans.csv", "accounts.csv", "settings.json")
+DATA_FILES = ("items.csv", "savings.csv", "recurring.csv", "loans.csv", "accounts.csv", "trash.csv",
+              "settings.json")
 
 
 class DataError(Exception):
@@ -207,6 +208,7 @@ def check_data(data_dir):
         load_recurring(data_dir / "recurring.csv")
         load_loans(data_dir / "loans.csv")
         load_accounts(data_dir / "accounts.csv")
+        load_items(data_dir / "trash.csv")
     except (DataError, UnicodeDecodeError, csv.Error) as error:
         return str(error)
     return None

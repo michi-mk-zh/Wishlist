@@ -106,11 +106,13 @@ def next_transfer_ref(savings):
     return f"transfer:{max(numbers, default=0) + 1}"
 
 
-def transfer(accounts, items, savings, from_id, to_id, amount, day=None, note=""):
+def transfer(accounts, items, savings, from_id, to_id, amount, day=None, note="", with_reserved=False):
     """Geld von einem Konto auf ein anderes verschieben (z.B. Bancomat: Bank -> Bargeld).
 
     Zählt nicht als Einnahme oder Ausgabe; das Total bleibt gleich. Gibt den Betrag zurück.
-    Man kann nur verschieben, was auf dem Konto frei ist (nicht für Wünsche zurückgelegt).
+    Normal kann man nur verschieben, was auf dem Konto frei ist (nicht für Wünsche zurückgelegt).
+    with_reserved=True: Zurückgelegtes darf mit – es bleibt für dieselben Wünsche zurückgelegt,
+    liegt danach aber auf dem neuen Konto (zuerst wird das freie Geld genommen).
     """
     source = find_account(accounts, from_id)
     target = find_account(accounts, to_id)
@@ -123,9 +125,24 @@ def transfer(accounts, items, savings, from_id, to_id, amount, day=None, note=""
         raise ValueError("Betrag muss grösser als 0 sein.")
     money = round(balance(savings, from_id), 2)
     reserved = round(reserved_total(items, from_id), 2)
-    if amount > round(money - reserved, 2):
-        extra = f" ({chf(reserved)} CHF sind dort für Wünsche zurückgelegt)" if reserved else ""
-        raise ValueError(f"Betrag: Auf „{source.name}“ sind nur {chf(money - reserved)} CHF frei{extra}.")
+    free = round(money - reserved, 2)
+    if with_reserved:
+        if amount > money:
+            raise ValueError(f"Betrag: Auf „{source.name}“ sind nur {chf(money)} CHF.")
+    elif amount > free:
+        extra = (f" ({chf(reserved)} CHF sind dort für Wünsche zurückgelegt – setz das Häkchen "
+                 "„Zurückgelegtes mitnehmen“)") if reserved else ""
+        raise ValueError(f"Betrag: Auf „{source.name}“ sind nur {chf(free)} CHF frei{extra}.")
+    move = round(max(0.0, amount - max(free, 0.0)), 2)   # so viel Zurückgelegtes muss mitwandern
+    for item in items:
+        if move <= 0:
+            break
+        if item.bought or not item.reserved_on(from_id):
+            continue
+        take = min(move, item.reserved_on(from_id))
+        item.set_reserve(from_id, item.reserved_on(from_id) - take)
+        item.set_reserve(to_id, item.reserved_on(to_id) + take)
+        move = round(move - take, 2)
     day = day if isinstance(day, date) else (parse_day(day) if day else date.today())
     ref = next_transfer_ref(savings)
     note = str(note).strip()
@@ -158,8 +175,10 @@ def archive_account(accounts, items, savings, recurring, loans, account_id, targ
         insert_saving(savings, Saving(day, moved, "transfer", note, account=target_id, ref=ref))
     wishes = 0
     for item in items:
-        if item.account == account_id and not item.bought:
-            item.account = target_id
+        if item.reserved_on(account_id) and not item.bought:
+            amount = item.reserved_on(account_id)
+            item.set_reserve(account_id, 0)
+            item.set_reserve(target_id, item.reserved_on(target_id) + amount)
             wishes += 1
     changed = 0
     for entry in recurring:
@@ -187,3 +206,13 @@ def account_label(savings, saving, names):
         return names.get(saving.account, "?")
     source, target = (saving, partner) if saving.amount < 0 else (partner, saving)
     return f"{names.get(source.account, '?')} → {names.get(target.account, '?')}"
+
+
+def negative_accounts(accounts, savings):
+    """Aktive Konten im Minus (z.B. weil ein Abo abgebucht wurde): Liste von (Konto, Stand)."""
+    result = []
+    for account in active_accounts(accounts):
+        money = round(balance(savings, account.id), 2)
+        if money < 0:
+            result.append((account, money))
+    return result

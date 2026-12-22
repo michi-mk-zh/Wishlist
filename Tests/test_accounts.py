@@ -32,7 +32,7 @@ from wishlist.logic import (
     transfer,
 )
 from wishlist.models import Account, Item, Saving
-from wishlist.storage import load_accounts, load_items, load_savings, save_accounts, save_savings
+from wishlist.storage import load_accounts, load_items, load_savings, save_accounts, save_items, save_savings
 
 
 DAY = date(2026, 12, 10)
@@ -47,8 +47,11 @@ def three_accounts():
     return accounts, savings
 
 
-def helmet(reserved=0.0, account=0):
-    return Item(id=1, name="Helm", price=400.0, priority=1, bought=False, reserved=reserved, account=account)
+def helmet(**reserves):
+    """Helm für 400 CHF. helmet(spar=100) = 100 auf dem Sparkonto zurückgelegt."""
+    ids = {"bank": 1, "spar": 2, "bar": 3}
+    return Item(id=1, name="Helm", price=400.0, priority=1, bought=False,
+                reserves={ids[name]: amount for name, amount in reserves.items()})
 
 
 # ---------- Alte Daten ----------
@@ -67,7 +70,22 @@ def test_old_savings_belong_to_account_1(tmp_path):
 def test_old_reserved_money_lies_on_account_1(tmp_path):
     path = tmp_path / "items.csv"
     path.write_text("id,item,price,priority,bought,note,for,reserved\n1,Helm,400,1,no,,,50\n", encoding="utf-8")
-    assert load_items(path)[0].account == 1
+    assert load_items(path)[0].reserves == {1: 50.0}
+
+
+def test_first_v11_format_with_reserve_account_is_read(tmp_path):
+    path = tmp_path / "items.csv"
+    path.write_text("id,item,price,priority,bought,note,for,reserved,reserve_account\n1,Helm,400,1,no,,,50,2\n",
+                    encoding="utf-8")
+    assert load_items(path)[0].reserves == {2: 50.0}
+
+
+def test_reserves_on_several_accounts_are_saved(tmp_path):
+    item = helmet(bank=150, spar=100)
+    assert item.reserved == 250
+    save_items(tmp_path / "items.csv", [item])
+    loaded = load_items(tmp_path / "items.csv")[0]
+    assert loaded.reserves == {1: 150, 2: 100} and loaded.reserved == 250
 
 
 def test_accounts_and_account_column_are_saved(tmp_path):
@@ -133,7 +151,7 @@ def test_spending_is_checked_per_account():
 
 def test_overview_per_account():
     accounts, savings = three_accounts()
-    items = [helmet(reserved=100, account=2)]
+    items = [helmet(spar=100)]
     rows = account_overview(accounts, items, savings)
     assert [(r["account"].name, r["balance"], r["reserved"], r["free"]) for r in rows] == [
         ("Bankkonto", 1000, 0, 1000), ("Sparkonto", 500, 100, 400), ("Bargeld", 50, 0, 50)]
@@ -163,9 +181,9 @@ def test_transfer_checks_input(from_id, to_id, amount, message):
 
 def test_transfer_cannot_take_reserved_money():
     accounts, savings = three_accounts()
-    items = [helmet(reserved=450, account=2)]
+    items = [helmet(spar=400)]                                       # Sparkonto: 500, davon 400 zurückgelegt
     with pytest.raises(ValueError, match="zurückgelegt"):
-        transfer(accounts, items, savings, 2, 1, "100")
+        transfer(accounts, items, savings, 2, 1, "150")
 
 
 def test_transfer_is_no_income_or_expense():
@@ -218,15 +236,18 @@ def test_edit_entry_keeps_every_account_positive():
 
 # ---------- Wünsche ----------
 
-def test_reserve_on_chosen_account():
+def test_reserve_on_several_accounts_for_one_wish():
     accounts, savings = three_accounts()
     items = [helmet()]
     reserve(items, savings, 1, 100, account=2)
-    assert (items[0].reserved, items[0].account) == (100, 2)
-    with pytest.raises(ValueError, match="anderen Konto"):
-        reserve(items, savings, 1, 10, account=1)
+    reserve(items, savings, 1, 50, account=3)
+    reserve(items, savings, 1, 20, account=2)
+    assert items[0].reserves == {2: 120, 3: 50} and items[0].reserved == 170
+    with pytest.raises(ValueError, match="Mehr als der Preis"):
+        reserve(items, savings, 1, 300, account=1)                   # zusammen wären es 470 > 400
+    assert release(items, 1, account=3) == 50 and items[0].reserves == {2: 120}
     release(items, 1)
-    assert items[0].account == 0
+    assert items[0].reserves == {} and items[0].reserved == 0
 
 
 def test_reserve_checks_the_chosen_account():
@@ -235,19 +256,40 @@ def test_reserve_checks_the_chosen_account():
         reserve([helmet()], savings, 1, 60, account=3)
 
 
-def test_buy_from_chosen_account():
+def test_buy_pays_reserved_parts_and_rest_from_chosen_account():
     accounts, savings = three_accounts()
-    items = [helmet(reserved=100, account=2)]
-    with pytest.raises(ValueError, match="fehlen noch"):
-        mark_bought(items, savings, 1, account=3)                   # Bargeld: nur 50
+    items = [helmet(spar=200, bar=50)]
+    with pytest.raises(ValueError, match="fehlen noch 150.00"):
+        mark_bought(items, savings, 1, account=3)                   # Rest 150, auf Bargeld ist nichts mehr frei
     mark_bought(items, savings, 1, account=1)
-    assert savings[-1].account == 1 and balance(savings, 1) == 600
-    assert (items[0].reserved, items[0].account) == (0, 0)          # Zurückgelegtes ist wieder frei
+    paid = {s.account: s.amount for s in savings if s.source == "bought"}
+    assert paid == {1: -150, 2: -200, 3: -50}                        # eine Zeile pro Konto
+    assert balance(savings) == 1150 and items[0].reserves == {}
+
+
+def test_buy_with_everything_reserved_on_two_accounts():
+    accounts, savings = three_accounts()
+    items = [helmet(bank=200, spar=200)]
+    mark_bought(items, savings, 1, account=3)                        # nichts mehr nötig von Bargeld
+    assert (balance(savings, 1), balance(savings, 2), balance(savings, 3)) == (800, 300, 50)
+
+
+def test_undo_and_delete_remove_all_parts_of_a_purchase():
+    from wishlist.logic import unmark_bought
+    accounts, savings = three_accounts()
+    items = [helmet(bank=200, spar=200)]
+    mark_bought(items, savings, 1, account=1)
+    unmark_bought(items, savings, 1)
+    assert len(savings) == 3 and not items[0].bought
+    mark_bought(items, savings, 1, account=1)
+    index = next(i for i, s in enumerate(savings) if s.source == "bought")
+    delete_saving(items, savings, index)
+    assert len(savings) == 3 and not items[0].bought
 
 
 def test_available_for_counts_reserved_only_on_its_account():
     accounts, savings = three_accounts()
-    items = [helmet(reserved=300, account=2)]
+    items = [helmet(spar=300)]
     assert available_for(items[0], items, savings, 2) == 500
     assert available_for(items[0], items, savings, 1) == 1000
     assert available_for(items[0], items, savings) == 1550          # alle Konten zusammen
@@ -255,7 +297,7 @@ def test_available_for_counts_reserved_only_on_its_account():
 
 def test_pay_part_uses_reserve_only_on_same_account():
     accounts, savings = three_accounts()
-    items = [helmet(reserved=100, account=2)]
+    items = [helmet(spar=100)]
     pay_part(items, savings, 1, 80, account=1)
     assert items[0].reserved == 100                                  # Sparkonto-Geld bleibt zurückgelegt
     pay_part(items, savings, 1, 80, account=2)
@@ -285,14 +327,14 @@ def test_loan_and_repayment_use_the_account():
 
 def test_archive_moves_money_wishes_and_recurring():
     accounts, savings = three_accounts()
-    items = [helmet(reserved=100, account=2)]
+    items = [helmet(spar=100, bank=50)]
     recurring = []
     add_recurring(recurring, 50, "Zins", "month", account=2)
     result = archive_account(accounts, items, savings, recurring, [], 2, 1, day=DAY)
     assert result == {"moved": 500, "wishes": 1, "recurring": 1}
     assert accounts[1].archived
     assert (balance(savings, 2), balance(savings, 1), balance(savings)) == (0, 1500, 1550)
-    assert items[0].account == 1 and recurring[0].account == 1
+    assert items[0].reserves == {1: 150} and recurring[0].account == 1
     assert account_problem(items, savings) is None
 
 

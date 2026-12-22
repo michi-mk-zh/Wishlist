@@ -92,10 +92,16 @@ class AccountsMixin:
             message += " · jetzt kannst du bei Geld, Wünschen und im Kassenbuch das Konto wählen"
         self.done(before, message)
 
-    def on_transfer(self, from_id, to_id, amount, day, note):
+    def on_transfer(self, from_id, to_id, amount, day, note, with_reserved=False):
         before = self.snapshot()
-        amount = transfer(self.accounts, self.items, self.savings, from_id, to_id, amount, day, note)
-        self.done(before, f"{show_chf(amount)} CHF von {self.name_of(from_id)} auf {self.name_of(to_id)} umgebucht")
+        moved_before = sum(item.reserved_on(to_id) for item in self.items)
+        amount = transfer(self.accounts, self.items, self.savings, from_id, to_id, amount, day, note,
+                          with_reserved)
+        message = f"{show_chf(amount)} CHF von {self.name_of(from_id)} auf {self.name_of(to_id)} umgebucht"
+        moved = round(sum(item.reserved_on(to_id) for item in self.items) - moved_before, 2)
+        if moved > 0:
+            message += f" · davon {show_chf(moved)} Zurückgelegtes mitgenommen"
+        self.done(before, message)
 
     def on_rename_account(self, account_id, name):
         before = self.snapshot()
@@ -184,6 +190,12 @@ class AccountsView(ctk.CTkFrame):
         self.transfer_date = self.app.make_field(form, "Datum", "TT.MM.JJJJ")
         self.transfer_date.insert(0, date.today().strftime("%d.%m.%Y"))
         self.transfer_note = self.app.make_field(form, "Notiz (optional)", "z.B. Bancomat")
+        self.with_reserved = ctk.CTkCheckBox(form, text="Zurückgelegtes mitnehmen")
+        self.with_reserved.pack(anchor="w", padx=10, pady=(10, 0))
+        ctk.CTkLabel(form, text="Mit Häkchen darf auch Geld mit, das für Wünsche zurückgelegt ist – es bleibt "
+                                "für dieselben Wünsche zurückgelegt, liegt dann aber auf dem neuen Konto.",
+                     text_color=GREY_TEXT, wraplength=300, justify="left", anchor="w",
+                     font=ctk.CTkFont(size=12)).pack(fill="x", padx=10, pady=(2, 0))
         for entry in (self.transfer_amount, self.transfer_date, self.transfer_note):
             entry.bind("<Return>", lambda event: self.do_transfer())
         ctk.CTkButton(form, text="⇄ Umbuchen", height=40, command=self.do_transfer).pack(fill="x", padx=10,
@@ -215,12 +227,13 @@ class AccountsView(ctk.CTkFrame):
             self.app.clear_field_error(entry)
         try:
             self.app.on_transfer(self.from_picker.get(), self.to_picker.get(), self.transfer_amount.get(),
-                                 self.transfer_date.get(), self.transfer_note.get())
+                                 self.transfer_date.get(), self.transfer_note.get(), bool(self.with_reserved.get()))
         except ValueError as error:
             self.app.show_error_at(str(error), fields)
             return
         clear_entry(self.transfer_amount)
         clear_entry(self.transfer_note)
+        self.with_reserved.deselect()
         self.app.focus()
 
     def do_add(self):
@@ -303,9 +316,11 @@ class AccountsView(ctk.CTkFrame):
         top.pack(fill="x")
         ctk.CTkLabel(top, text=account.name, font=ctk.CTkFont(size=16, weight="bold")).pack(side="left")
         ctk.CTkLabel(top, text=f"  {KINDS[account.kind]}", text_color=GREY_TEXT).pack(side="left")
-        ctk.CTkLabel(top, text=f"{show_chf(row['balance'])} CHF",
+        ctk.CTkLabel(top, text=f"{show_chf(row['balance'])} CHF", text_color=RED_TEXT if row["balance"] < 0 else TEXT,
                      font=ctk.CTkFont(size=20, weight="bold")).pack(side="right")
-        if row["reserved"]:
+        if row["balance"] < 0:
+            detail = "⚠ im Minus – buch Geld hierher um oder trag eine Einnahme ein"
+        elif row["reserved"]:
             detail = (f"davon {show_chf(row['reserved'])} für Wünsche zurückgelegt · "
                       f"{show_chf(row['free'])} frei")
         else:
@@ -364,7 +379,7 @@ class ArchiveDialog(Dialog):
 
         money = next(row for row in account_overview(app.accounts, app.items, app.savings)
                      if row["account"].id == account.id)
-        wishes = [item for item in app.items if item.account == account.id and not item.bought]
+        wishes = [item for item in app.items if item.reserved_on(account.id) and not item.bought]
         recurring = [entry for entry in app.recurring if entry.account == account.id]
         lines = [f"„{account.name}“ verschwindet aus der Auswahl. Die alten Einträge bleiben im Kassenbuch "
                  "und gehören weiter zu diesem Konto. Du kannst es später wieder aktivieren."]

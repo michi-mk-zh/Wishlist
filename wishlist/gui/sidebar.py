@@ -180,11 +180,23 @@ class SidebarMixin:
         normal = ctk.ThemeManager.theme["CTkEntry"]["border_color"]
         for field in (self.reserve_entry, self.pay_entry):
             field.configure(border_color=RED if field is entry else normal, border_width=3 if field is entry else 2)
-        self.money_error_label.configure(text=("⚠ " + message) if message else "")
+        self.money_error_label.configure(text=("⚠ " + message) if message else "", text_color=RED_TEXT)
         if message:
             self.money_error_label.pack(fill="x", padx=12, pady=(4, 0), before=self.money_end)
         else:
             self.money_error_label.pack_forget()
+
+    def money_hint(self, message):
+        """Grauer Hinweis im grünen Kasten (an derselben Stelle wie Fehler, aber nicht rot)."""
+        self.money_error_label.configure(text=message, text_color=GREY_TEXT)
+        if message:
+            self.money_error_label.pack(fill="x", padx=12, pady=(4, 0), before=self.money_end)
+        else:
+            self.money_error_label.pack_forget()
+
+    def money_error_shown(self):
+        """True, wenn gerade ein (roter) Fehler im grünen Kasten steht."""
+        return self.money_error_label.cget("text").startswith("⚠")
 
     def update_recurring(self):
         """Liste "Wiederkehrend: Einnahmen und Abos" im Tab Geld erfassen."""

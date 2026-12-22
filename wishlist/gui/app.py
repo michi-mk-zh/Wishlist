@@ -12,8 +12,8 @@ from tkinter import ttk
 import customtkinter as ctk
 
 from ..logic import (
-    active_accounts, apply_recurring, balance, days_text, DEFAULT_CATEGORIES, due_gifts, is_gift, loan_totals,
-    missing, now_affordable, open_total, reserved_total,
+    active_accounts, apply_recurring, balance, days_text, DEFAULT_CATEGORIES, due_gifts, empty_old_trash, is_gift,
+    loan_totals, missing, negative_accounts, now_affordable, open_total, reserved_total,
 )
 from ..storage import (
     backup_time, list_backups, load_accounts, load_items, load_loans, load_recurring, load_savings,
@@ -29,7 +29,7 @@ from .sidebar import SidebarMixin
 from .theme import (
     apply_ctk_theme, BADGE, BLUE, BLUE_TEXT, BORDER, DISABLED_TEXT, GREEN, GREY_TEXT, HOVER, INFO_BG,
     INFO_BORDER, INFO_BUTTON_BORDER, is_dark, LINK, now, OK_BG, OK_BORDER, OK_TITLE, ORANGE, QUICK,
-    RED_TEXT, ROW_EVEN, TEXT, TOAST_BG, TOAST_BORDER, WELCOME_BG,
+    RED_BORDER, RED_HOVER, RED_TEXT, ROW_EVEN, TEXT, TOAST_BG, TOAST_BORDER, WELCOME_BG,
 )
 from .widgets import make_icon, Tooltip
 from .wishes import WishesMixin
@@ -65,6 +65,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         self.recurring_file = self.data_dir / "recurring.csv"
         self.loans_file = self.data_dir / "loans.csv"
         self.accounts_file = self.data_dir / "accounts.csv"
+        self.trash_file = self.data_dir / "trash.csv"
         self.settings_file = self.data_dir / "settings.json"
 
         self.settings = load_settings(self.settings_file)
@@ -80,6 +81,9 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         if not self.accounts_file.exists():
             save_accounts(self.accounts_file, self.accounts)   # Umstellung auf v1.1: Datei einmal anlegen
         self.account_pickers = []    # alle Konto-Auswahlen (werden nach jeder Änderung aufgefrischt)
+        self.trash = load_items(self.trash_file)          # Papierkorb: gelöschte Wünsche (30 Tage)
+        if empty_old_trash(self.trash):
+            save_items(self.trash_file, self.trash)
         self.budgets = self.settings.setdefault("budgets", {})   # z.B. {"Ausgang": 150.0}
         # Die eigenen Kategorien (beim ersten Start die Standard-Liste) – im Tab "Kategorien" änderbar
         self.categories = self.settings.setdefault("categories", list(DEFAULT_CATEGORIES))
@@ -115,6 +119,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
 
         self.build_header()
         self.build_welcome()
+        self.build_minus_notice()
         self.build_auto_notice()
         self.build_summary()
         self.build_main_area()
@@ -212,6 +217,22 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         ctk.CTkLabel(box, text=text, justify="left").pack(side="left", pady=8)
         ctk.CTkButton(box, text="×", width=32, height=32, fg_color="transparent", hover_color=OK_BORDER,
                       text_color=OK_TITLE, command=box.destroy).place(relx=1.0, x=-8, rely=0.5, anchor="e")
+
+    def build_minus_notice(self):
+        """Roter Hinweis beim Start: ein Konto ist im Minus (meist wegen eines automatischen Abos)."""
+        minus = negative_accounts(self.accounts, self.savings)
+        if not minus:
+            return
+        text = " · ".join(f"{account.name}: {show_chf(money)} CHF" for account, money in minus)
+        text += ("\nBuch unter „Konten“ Geld um oder stell beim Abo (Tab Geld) ein anderes Konto ein."
+                 if self.multi() else "\nTrag Geld ein, damit der Kontostand wieder stimmt.")
+        box = ctk.CTkFrame(self, fg_color=RED_HOVER, border_color=RED_BORDER, border_width=1)
+        box.pack(fill="x", padx=20, pady=(10, 0))
+        ctk.CTkLabel(box, text="⚠ Konto im Minus:", text_color=RED_TEXT,
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(side="left", padx=(16, 10), pady=8)
+        ctk.CTkLabel(box, text=text, justify="left").pack(side="left", pady=8)
+        ctk.CTkButton(box, text="×", width=32, height=32, fg_color="transparent", hover_color=RED_BORDER,
+                      text_color=RED_TEXT, command=box.destroy).place(relx=1.0, x=-8, rely=0.5, anchor="e")
 
     def build_auto_notice(self):
         """Blauer Hinweis: welche wiederkehrenden Einnahmen beim Start eingetragen wurden."""
@@ -346,7 +367,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
     def snapshot(self):
         """Eine Kopie aller Daten – damit kann man später zurück."""
         return (deepcopy(self.items), deepcopy(self.savings), deepcopy(self.recurring), deepcopy(self.loans),
-                deepcopy(self.accounts))
+                deepcopy(self.accounts), deepcopy(self.trash))
 
     def done(self, before, message):
         """Nach jeder erfolgreichen Aktion: merken, speichern, neu anzeigen, Meldung zeigen."""
@@ -361,7 +382,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         if not self.undo_stack:
             self.show_toast("Nichts mehr rückgängig zu machen", ok=False)
             return
-        self.items, self.savings, self.recurring, self.loans, self.accounts = self.undo_stack.pop()
+        self.items, self.savings, self.recurring, self.loans, self.accounts, self.trash = self.undo_stack.pop()
         self.save_all()
         self.refresh()
         left = len(self.undo_stack)
@@ -432,8 +453,12 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
             self.after(150, lambda: self.tabs.set(self.tabs.get()))
 
     def key_search(self):
+        """Strg+F: ins Suchfeld der aktuellen Ansicht (bei "Konten": ins Betragsfeld fürs Umbuchen)."""
         if self.view == "Kassenbuch":
             self.ledger_view.search_entry.focus()
+        elif self.view == "Konten":
+            target = self.accounts_view.transfer_amount if self.multi() else self.accounts_view.new_name
+            target.focus()
         else:
             self.search_entry.focus()
 
@@ -495,8 +520,9 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
             loans.append(f"↑ {show_chf(owed_to_me)} verliehen")
         if i_owe:
             loans.append(f"↓ {show_chf(i_owe)} Schulden")
-        if self.multi():   # mehrere Konten: kurz sagen, wo die Details sind
-            loans.insert(0, f"auf {len(active_accounts(self.accounts))} Konten – siehe „Konten“")
+        if self.multi():   # mehrere Konten: Stand pro Konto, z.B. "Sparkonto 6'120.45 · Kasse 2'000.00"
+            loans.insert(0, " · ".join(f"{account.name} {show_chf(balance(self.savings, account.id))}"
+                                       for account in active_accounts(self.accounts)))
         if loans:   # zweite Zeile, damit nichts abgeschnitten wird
             caption += "\n" + " · ".join(loans)
         self.balance_caption.configure(text=caption)
@@ -554,6 +580,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         save_recurring(self.recurring_file, self.recurring)
         save_loans(self.loans_file, self.loans)
         save_accounts(self.accounts_file, self.accounts)
+        save_items(self.trash_file, self.trash)
 
     def reload_data(self):
         """Alle Daten neu von der Festplatte laden (nach dem Wiederherstellen eines Backups)."""
@@ -562,6 +589,7 @@ class WishlistApp(WishesMixin, SidebarMixin, CategoriesMixin, LoansMixin, Ledger
         self.recurring = load_recurring(self.recurring_file)
         self.loans = load_loans(self.loans_file)
         self.accounts = load_accounts(self.accounts_file)
+        self.trash = load_items(self.trash_file)
         self.undo_stack = []
         self.table.selection_remove()
         self.refresh()

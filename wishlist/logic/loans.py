@@ -88,7 +88,7 @@ def delete_loan(items, savings, loans, loan, names=None):
         raise ValueError(f"Geht nicht: Der Kontostand wäre danach {chf(money_after)} CHF.")
     if money_after < round(reserved_total(items), 2):
         raise ValueError("Geht nicht: Dann wäre weniger Geld da, als für Wünsche zurückgelegt ist.")
-    problem = account_problem(items, [saving for saving in savings if saving.ref != ref], names)
+    problem = account_problem(items, [saving for saving in savings if saving.ref != ref], names, before=savings)
     if problem:
         raise ValueError("Geht nicht: " + problem)
     savings[:] = [saving for saving in savings if saving.ref != ref]   # [:] ändert die Liste selbst
