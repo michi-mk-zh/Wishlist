@@ -296,6 +296,32 @@ def release(items, item_id, account=None):
     return 0.0
 
 
+def release_part(items, item_id, amount, account=None):
+    """Gibt nur einen Teil des Zurückgelegten frei (z.B. 200 von 500). Gibt den Betrag zurück.
+
+    account: von diesem Konto. None = zuerst vom Konto mit dem meisten Zurückgelegten, dann vom nächsten.
+    Wirft einen ValueError, wenn der Betrag ungültig ist oder so viel gar nicht zurückgelegt ist.
+    """
+    amount = to_number(amount, "Betrag")
+    if amount <= 0:
+        raise ValueError("Betrag muss grösser als 0 sein.")
+    for item in items:
+        if item.id != item_id:
+            continue
+        there = item.reserved_on(account) if account is not None else item.reserved
+        if amount > there + 0.001:
+            raise ValueError(f"Betrag: Zurückgelegt sind nur {chf(there)} CHF – mehr kann man nicht freigeben.")
+        order = [account] if account is not None else \
+            sorted(item.reserves, key=lambda number: -item.reserved_on(number))
+        rest = round(amount, 2)
+        for number in order:
+            take = min(item.reserved_on(number), rest)
+            item.set_reserve(number, round(item.reserved_on(number) - take, 2))
+            rest = round(rest - take, 2)
+        return round(amount, 2)
+    return 0.0
+
+
 def reserve_money(items, savings, item_id, amount, account=None):
     """Legt für einen Wunsch Geld auf einem Konto zurück (amount = neuer Betrag auf DIESEM Konto, 0 = dort frei).
 

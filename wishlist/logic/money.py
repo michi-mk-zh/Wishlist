@@ -8,11 +8,11 @@ from .checks import chf
 
 # Einträge, die nur Geld zwischen den eigenen Konten verschieben oder den Anfangsstand setzen.
 # Sie ändern den Kontostand, sind aber keine echten Einnahmen oder Ausgaben (z.B. in der Statistik).
-INTERNAL_SOURCES = {"transfer": "Umbuchung", "start": "Startbetrag"}
+INTERNAL_SOURCES = {"transfer": "Umbuchung", "start": "Startbetrag", "correction": "Korrektur"}
 
 
 def is_internal(saving):
-    """True bei Umbuchungen und Startbeträgen."""
+    """True bei Umbuchungen, Startbeträgen und Korrekturen (Kontostand abgleichen)."""
     return saving.source in INTERNAL_SOURCES
 
 

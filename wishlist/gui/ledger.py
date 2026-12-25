@@ -854,7 +854,7 @@ class LedgerView(ctk.CTkFrame):
             amount = sign + show_chf(saving.amount)
             if is_internal(saving):
                 tags = ("internal" + str(number % 2),)
-                kind = "⇄ Umbuchung" if saving.source == "transfer" else "• Startbetrag"
+                kind = {"transfer": "⇄ Umbuchung", "correction": "± Korrektur"}.get(saving.source, "• Startbetrag")
                 if saving.source == "transfer" and self.account is None:
                     amount = "⇄ " + show_chf(abs(saving.amount))   # bei allen Konten ohne Vorzeichen
             else:

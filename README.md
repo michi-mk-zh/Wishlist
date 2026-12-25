@@ -53,6 +53,12 @@ Ich habe sie als Lernprojekt in Python gebaut.
 - **Export:** beim Export eines Kontos steht sein Name im Dateinamen; im Blatt „Wünsche“ das Zurückgelegte pro Konto
 - **„So funktioniert's“** im Menü ⚙ (beim allerersten Start auch als Chip)
 - **„Neue Version verfügbar“:** die App fragt beim Start bei GitHub nach (ohne Internet passiert nichts)
+- **Teilbetrag freigeben:** Betrag ins Feld bei „Zurücklegen“ tippen, dann „Freigeben“ = nur so viel (leer = alles)
+- **Kontostand abgleichen:** in „Konten“ → „Abgleichen …“ eingeben, was wirklich da ist; der Unterschied wird
+  als „Korrektur“ eingetragen (zählt nicht als Einnahme/Ausgabe)
+- **Beträge** auch als `1'000`, `1000.-` oder `50 CHF`
+- **Tastenkürzel:** Strg+1/2/3 = Wünsche/Kassenbuch/Konten, F1 = Übersicht aller Kürzel
+- **Nach dem Kaufen** sagt die Meldung genau, von welchem Konto wie viel bezahlt wurde und was wieder frei ist
 - **Kleine Fenster:** die Ansicht passt sich an (siehe `wishlist/gui/layout.py`)
   - *niedrig:* die drei Karten oben werden zu einer schmalen Zeile (Details beim „i“), Wunsch-Zeilen kompakter
   - *schmal:* die Liste nimmt die ganze Breite ein; „+ Wunsch“ / „+ Geld“ oder ein Klick auf einen Wunsch
@@ -132,7 +138,7 @@ Beim allerersten Start werden die Beispieldaten aus dem Projektordner `data/` do
 pytest
 ```
 
-192 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
+197 Tests für die Logik (Rechnen, Kaufen, Rückgängig, Zurücklegen, Teilzahlungen, Geschenke,
 Wiederkehrendes und Abos, Kategorien, Budgets, Kassenbuch-Filter und -Bearbeiten, mehrere Konten und Umbuchen)
 und für Speichern, Laden, Backups und Export.
 

@@ -44,3 +44,57 @@ def test_version_comparison():
     assert is_newer("v1.2", "1.1") and is_newer("v2.0", "1.10")
     assert not is_newer("v1.1", "1.1") and not is_newer("v1.1.0", "1.1")
     assert not is_newer("v1.0", "1.1") and not is_newer("beta", "1.1")
+
+
+# ---------- Teilbetrag freigeben, Kontostand abgleichen ----------
+
+import pytest  # noqa: E402
+from wishlist.logic import reconcile, release_part, balance, is_internal  # noqa: E402
+from wishlist.models import Saving  # noqa: E402
+
+
+def test_release_part_from_one_account():
+    item = Item(id=1, name="Töff", price=3000.0, priority=1, bought=False)
+    item.set_reserve(1, 500.0)
+    item.set_reserve(2, 300.0)
+    assert release_part([item], 1, "200", account=1) == 200.0
+    assert item.reserved_on(1) == 300.0 and item.reserved_on(2) == 300.0
+
+
+def test_release_part_without_account_takes_biggest_first():
+    item = Item(id=1, name="Töff", price=3000.0, priority=1, bought=False)
+    item.set_reserve(1, 100.0)
+    item.set_reserve(2, 300.0)
+    release_part([item], 1, 350)
+    assert item.reserved_on(2) == 0 and item.reserved_on(1) == 50.0
+
+
+def test_release_part_too_much_or_invalid():
+    item = Item(id=1, name="Töff", price=3000.0, priority=1, bought=False)
+    item.set_reserve(1, 100.0)
+    for bad in ("150", "0", "abc"):
+        with pytest.raises(ValueError):
+            release_part([item], 1, bad, account=1)
+    assert item.reserved == 100.0
+
+
+def test_reconcile_adds_correction():
+    savings = [Saving(date(2026, 12, 1), 500.0, "Lohn", account=1)]
+    assert reconcile(savings, 1, "480.50", day=date(2026, 12, 2)) == -19.5
+    assert balance(savings, 1) == 480.5
+    assert is_internal(savings[-1]) and savings[-1].source == "correction"
+    assert reconcile(savings, 1, 480.5) == 0.0          # stimmt schon: nichts eingetragen
+    assert len(savings) == 2
+    with pytest.raises(ValueError):
+        reconcile(savings, 1, "-5")
+
+
+def test_to_number_swiss_formats():
+    from wishlist.logic import to_number
+    assert to_number("1'000", "x") == 1000.0
+    assert to_number("1'950.50", "x") == 1950.5
+    assert to_number("1000.-", "x") == 1000.0
+    assert to_number("50 CHF", "x") == 50.0
+    assert to_number("12,50", "x") == 12.5
+    with pytest.raises(ValueError):
+        to_number("abc", "x")

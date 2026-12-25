@@ -8,7 +8,7 @@ import customtkinter as ctk
 from ..storage import save_settings
 from ..logic import (
     available_for, bought_text, delete_item, edit_item, finish_item, free_money, gift_text, is_gift,
-    item_status, mark_bought, pay_part, release, reserve, search_items, sort_items, unmark_bought,
+    item_status, mark_bought, pay_part, release, release_part, reserve, search_items, sort_items, unmark_bought,
     active_accounts, delete_forever, needs_transfer, restore_item,
     group_items,
 )
@@ -149,6 +149,8 @@ class WishesMixin:
         self.release_button = ctk.CTkButton(row, text="Freigeben", height=34, width=90, command=self.on_release,
                                             fg_color="transparent", border_width=1, border_color=BORDER,
                                             text_color=TEXT, hover_color=HOVER)
+        Tooltip(self.release_button, "Betrag im Feld oben = nur so viel freigeben (z.B. 200).\n"
+                                     "Feld leer = alles freigeben (bei mehreren Konten: vom gewählten Konto).")
         self.release_all_button = ctk.CTkButton(row, text="Alles frei", height=34, width=80,
                                                 command=lambda: self.on_release(everything=True),
                                                 fg_color="transparent", border_width=1, border_color=BORDER,
@@ -498,10 +500,27 @@ class WishesMixin:
         """Kauft den Wunsch. Wirft ValueError, wenn das Geld nicht reicht oder der Preis falsch ist."""
         before = self.snapshot()
         account = account or self.default_account()
+        reserved_before = self.find_item(item_id).reserved
         if mark_bought(self.items, self.savings, item_id, real_price, account):
             item = self.find_item(item_id)
-            where = f" von {self.name_of(account)}" if self.multi() else ""
-            self.done(before, f"{item.name} gekauft (−{show_chf(item.price)} CHF{where})")
+            self.done(before, self.buy_message(item, reserved_before))
+
+    def buy_message(self, item, reserved_before):
+        """Genau sagen, was beim Kaufen passiert ist: von welchem Konto wie viel, und was wieder frei wurde.
+
+        z.B. "Motorrad gekauft für 3'000.00 CHF · 2'000.00 von Kasse · 1'000.00 von Sparkonto · 200.00 wieder frei"
+        """
+        parts = [saving for saving in self.savings if saving.ref == f"buy:{item.id}"]
+        text = f"{item.name} gekauft für {show_chf(item.price)} CHF"
+        if self.multi():
+            text += "".join(f" · {show_chf(-saving.amount)} von {self.name_of(saving.account)}" for saving in parts)
+        from_reserve = min(reserved_before, sum(-saving.amount for saving in parts))
+        if from_reserve > 0 and not self.multi():
+            text += f" · davon {show_chf(from_reserve)} aus dem Zurückgelegten"
+        freed = round(reserved_before - from_reserve, 2)
+        if freed > 0.005:
+            text += f" · {show_chf(freed)} wieder frei"
+        return text
 
     def on_edit(self):
         """Öffnet ein kleines Fenster, um den ausgewählten Wunsch zu bearbeiten."""
@@ -579,14 +598,28 @@ class WishesMixin:
         return message
 
     def on_release(self, everything=False):
-        """Das zurückgelegte Geld wieder freigeben (bei mehreren Konten: nur vom gewählten Konto)."""
+        """Zurückgelegtes Geld wieder freigeben (bei mehreren Konten: vom gewählten Konto).
+
+        Steht ein Betrag im Feld, wird nur so viel freigegeben (z.B. 200 von 500) – sonst alles.
+        """
         item = self.selected_item()
         if item is None:
             return
         before = self.snapshot()
-        amount = release(self.items, item.id,
-                         self.wish_account.get() if self.multi() and not everything else None)
-        self.done(before, f"{show_chf(amount)} CHF von {item.name} wieder frei")
+        account = self.wish_account.get() if self.multi() and not everything else None
+        typed = self.reserve_entry.get().strip()
+        if typed and not everything:
+            try:
+                amount = release_part(self.items, item.id, typed, account)
+            except ValueError as error:
+                self.money_error(str(error), self.reserve_entry)
+                return
+            clear_entry(self.reserve_entry)
+            self.money_error("")
+        else:
+            amount = release(self.items, item.id, account)
+        rest = f" · noch zurückgelegt: {show_chf(item.reserved)}" if item.reserved > 0 else ""
+        self.done(before, f"{show_chf(amount)} CHF von {item.name} wieder frei{rest}")
         self.table.selection_set(str(item.id))
 
     def on_pay(self):

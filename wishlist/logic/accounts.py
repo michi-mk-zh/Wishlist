@@ -106,6 +106,24 @@ def next_transfer_ref(savings):
     return f"transfer:{max(numbers, default=0) + 1}"
 
 
+def reconcile(savings, account, actual, day=None):
+    """Kontostand abgleichen: `actual` ist, was wirklich auf dem Konto ist (Bank-App, Portemonnaie …).
+
+    Den Unterschied trägt die App als "Korrektur" ein (zählt nicht als Einnahme/Ausgabe in der Statistik).
+    Gibt den Unterschied zurück (+ = es war mehr da, − = weniger) – 0.0, wenn es schon stimmt.
+    Wirft einen ValueError bei ungültiger Eingabe oder negativem Betrag.
+    """
+    actual = to_number(actual, "Kontostand")
+    if actual < 0:
+        raise ValueError("Kontostand: Ein Konto kann nicht im Minus sein.")
+    difference = round(actual - balance(savings, account), 2)
+    if abs(difference) < 0.005:
+        return 0.0
+    note = f"Abgleich: wirklich {chf(actual)} CHF"
+    insert_saving(savings, Saving(day or date.today(), difference, "correction", note, account=account))
+    return difference
+
+
 def transfer(accounts, items, savings, from_id, to_id, amount, day=None, note="", with_reserved=False):
     """Geld von einem Konto auf ein anderes verschieben (z.B. Bancomat: Bank -> Bargeld).
 

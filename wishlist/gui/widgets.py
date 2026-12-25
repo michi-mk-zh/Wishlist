@@ -1,4 +1,5 @@
 """Kleine Bausteine für die Oberfläche: Symbole für Buttons und Tooltips."""
+import math
 import tkinter as tk
 
 import customtkinter as ctk
@@ -75,10 +76,14 @@ def _draw(name, color):
         draw.polygon([(32, 4), (56, 14), (52, 40), (32, 60), (12, 40), (8, 14)], outline=color, width=5)
         draw.line([(20, 32), (29, 41), (45, 23)], fill=color, width=6)
     elif name == "gear":
-        draw.ellipse([(18, 18), (46, 46)], outline=color, width=6)              # Rad
-        for x1, y1, x2, y2 in ((32, 4, 32, 14), (32, 50, 32, 60), (4, 32, 14, 32), (50, 32, 60, 32),
-                               (12, 12, 19, 19), (45, 45, 52, 52), (12, 52, 19, 45), (45, 19, 52, 12)):
-            draw.line([(x1, y1), (x2, y2)], fill=color, width=7)               # Zähne
+        # Zahnrad: 8 breite Zähne rundherum, in der Mitte ein Loch
+        points = []
+        for tooth in range(8):
+            middle = tooth * math.pi / 4
+            for angle, radius in ((-0.30, 23), (-0.17, 31), (0.17, 31), (0.30, 23), (0.48, 23)):
+                points.append((32 + radius * math.cos(middle + angle), 32 + radius * math.sin(middle + angle)))
+        draw.polygon(points, fill=color)
+        draw.ellipse([(21, 21), (43, 43)], fill=(0, 0, 0, 0))                    # Loch
     elif name in ("eye", "eye_off"):
         draw.ellipse([(4, 16), (60, 48)], outline=color, width=5)                 # Auge
         draw.ellipse([(22, 22), (42, 42)], fill=color)                            # Pupille

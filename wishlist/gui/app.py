@@ -68,20 +68,24 @@ HELP_TEXT = (
 )
 
 SHORTCUTS = (
-    "Tastenkürzel\n\n"
-    "Strg+N   neuer Wunsch\n"
-    "Strg+F   suchen\n"
-    "↑ / ↓      Zeile wählen\n"
-    "Strg+K   kaufen\n"
-    "Strg+R   Geld zurücklegen\n"
-    "Strg+B   Wünsche ↔ Kassenbuch\n"
-    "Strg+L   hell ↔ dunkel\n"
-    "Strg+H   Beträge verstecken/zeigen\n"
-    "Rechtsklick auf Wunsch = Menü\n"
-    "Entf       löschen\n"
-    "Strg+Z   rückgängig (mehrmals)\n"
-    "Enter     Formular abschicken\n"
-    "Esc         Auswahl aufheben"
+    "Tastenkürzel  (dieses Fenster: F1)\n\n"
+    "Ansicht\n"
+    "   Strg+1 · Strg+2 · Strg+3  –  Wünsche · Kassenbuch · Konten\n"
+    "   Strg+B  –  Wünsche ↔ Kassenbuch\n"
+    "   Strg+L  –  hell ↔ dunkel\n"
+    "   Strg+H  –  Beträge verstecken / zeigen\n\n"
+    "Wünsche\n"
+    "   Strg+N  –  neuer Wunsch\n"
+    "   Strg+F  –  suchen\n"
+    "   ↑ / ↓  –  Zeile wählen\n"
+    "   Strg+K  –  kaufen\n"
+    "   Strg+R  –  Geld zurücklegen\n"
+    "   Entf  –  löschen (kommt in den Papierkorb)\n"
+    "   Rechtsklick auf einen Wunsch  –  Menü\n\n"
+    "Überall\n"
+    "   Strg+Z  –  rückgängig (mehrmals möglich)\n"
+    "   Enter  –  Formular abschicken\n"
+    "   Esc  –  Auswahl aufheben / Fenster schliessen"
 )
 
 
@@ -269,7 +273,7 @@ class WishlistApp(LayoutMixin, WishesMixin, SidebarMixin, CategoriesMixin, Loans
         item("plus", self.show_categories).configure(text="  Kategorien und Budgets …")
         self.menu_trash = item("trash", lambda: TrashDialog(self))
         line()
-        item("check", lambda: InfoDialog(self, "Tastenkürzel", SHORTCUTS)).configure(text="  Tastenkürzel …")
+        item("check", self.show_shortcuts).configure(text="  Tastenkürzel …  (F1)")
         item("gift", lambda: InfoDialog(self, "So funktioniert's", HELP_TEXT, font_size=14)).configure(
             text="  So funktioniert's …")
         about = item("shield", lambda: webbrowser.open(DOWNLOAD_URL))
@@ -623,7 +627,8 @@ class WishlistApp(LayoutMixin, WishesMixin, SidebarMixin, CategoriesMixin, Loans
                                   corner_radius=10)
         ctk.CTkLabel(self.toast, text="✓" if ok else "!", text_color="#6cc48a" if ok else "#f0a35a",
                      font=ctk.CTkFont(size=15, weight="bold")).pack(side="left", padx=(14, 6), pady=8)
-        ctk.CTkLabel(self.toast, text=message, text_color="#dce4ee").pack(side="left", padx=(0, 14), pady=8)
+        ctk.CTkLabel(self.toast, text=message, text_color="#dce4ee", justify="left",
+                     wraplength=520).pack(side="left", padx=(0, 14), pady=8)   # lange Meldungen umbrechen
         if undo:
             ctk.CTkButton(self.toast, text="Rückgängig", width=100, height=30, image=make_icon("undo", "#7cb7e8"),
                           compound="left", fg_color="transparent", border_width=1, border_color="#565b5e",
@@ -643,6 +648,11 @@ class WishlistApp(LayoutMixin, WishesMixin, SidebarMixin, CategoriesMixin, Loans
             self.toast.destroy()
             self.toast = None
 
+    def show_shortcuts(self):
+        """F1: Übersicht aller Tastenkürzel."""
+        self.close_settings()
+        InfoDialog(self, "Tastenkürzel", SHORTCUTS, font_size=14)
+
     def bind_shortcuts(self):
         """Tastenkürzel fürs ganze Fenster."""
         shortcuts = {
@@ -652,6 +662,9 @@ class WishlistApp(LayoutMixin, WishesMixin, SidebarMixin, CategoriesMixin, Loans
         for letter, function in shortcuts.items():
             for key in (f"<Control-{letter}>", f"<Control-{letter.upper()}>"):
                 self.bind(key, lambda event, f=function: f())
+        for number, view in enumerate(("Wünsche", "Kassenbuch", "Konten"), start=1):   # Strg+1 / 2 / 3
+            self.bind(f"<Control-Key-{number}>", lambda event, v=view: self.show_view(v))
+        self.bind("<F1>", lambda event: self.show_shortcuts())
         self.bind("<Delete>", lambda event: None if self.typing() else self.key_delete())
         self.bind("<Escape>", lambda event: self.on_escape())
         self.bind("<Down>", lambda event: self.move_selection(1))

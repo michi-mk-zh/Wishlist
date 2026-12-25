@@ -9,15 +9,16 @@ import customtkinter as ctk
 
 from ..logic import (
     account_names, account_overview, active_accounts, add_account, archive_account, find_account, has_many,
-    KINDS, rename_account, restore_account, set_account_kind, transfer,
+    KINDS, balance, reconcile, rename_account, reserved_total, restore_account, set_account_kind, to_number,
+    transfer,
 )
 from .dialogs import Dialog
 from .helpers import clear_entry, plural, set_enabled, show_chf
 from .theme import (
-    BORDER, CARD, GREY_TEXT, HOVER, INFO_BG, INFO_BORDER, KIND_COLORS, NEUTRAL, NEUTRAL_HOVER,
-    PANEL, RED_BORDER, RED_HOVER, RED_TEXT, TEXT,
+    BORDER, CARD, GREEN, GREY_TEXT, HOVER, INFO_BG, INFO_BORDER, KIND_COLORS, NEUTRAL, NEUTRAL_HOVER,
+    ORANGE, PANEL, RED_BORDER, RED_HOVER, RED_TEXT, TEXT,
 )
-from .widgets import make_icon
+from .widgets import make_icon, Tooltip
 
 
 class AccountPicker(ctk.CTkFrame):
@@ -102,6 +103,21 @@ class AccountsMixin:
         if moved > 0:
             message += f" · davon {show_chf(moved)} Zurückgelegtes mitgenommen"
         self.done(before, message)
+
+    def on_reconcile(self, account_id, actual):
+        """Kontostand abgleichen (siehe ReconcileDialog). Wirft ValueError bei falscher Eingabe."""
+        before = self.snapshot()
+        difference = reconcile(self.savings, account_id, actual)
+        name = self.name_of(account_id)
+        if difference == 0:
+            self.show_toast(f"✓ {name} stimmt genau – nichts eingetragen")
+            return
+        sign = "+" if difference > 0 else "−"
+        text = f"{name} abgeglichen: Korrektur {sign}{show_chf(abs(difference))} CHF · jetzt {show_chf(balance(self.savings, account_id))}"
+        locked = reserved_total(self.items, account_id)
+        if balance(self.savings, account_id) < locked - 0.005:   # weniger da als zurückgelegt
+            text += f" · Achtung: {show_chf(locked)} sind dort zurückgelegt – gib etwas frei"
+        self.done(before, text)
 
     def on_rename_account(self, account_id, name):
         before = self.snapshot()
@@ -349,10 +365,17 @@ class AccountsView(ctk.CTkFrame):
         small = dict(height=30, text_color=TEXT, fg_color=NEUTRAL, hover_color=NEUTRAL_HOVER,
                      font=ctk.CTkFont(size=13))
         if not single:
-            ctk.CTkButton(buttons, text="Im Kassenbuch zeigen", width=150,
+            ctk.CTkButton(buttons, text="Kassenbuch" if self.narrow else "Im Kassenbuch zeigen",
+                          width=96 if self.narrow else 150,
                           command=lambda: app.show_account_in_ledger(account.id), **small).pack(side="left")
         ctk.CTkButton(buttons, text="Umbenennen …", width=110,
                       command=lambda: RenameDialog(app, account), **small).pack(side="left", padx=6)
+        # Abgleichen: stimmt der Stand mit der Bank-App / dem Portemonnaie überein?
+        check = ctk.CTkButton(buttons, text="Abgleichen …", width=104,
+                              command=lambda: ReconcileDialog(app, account), **small)
+        check.pack(side="left")
+        Tooltip(check, "Stimmt der Stand nicht mit der Bank-App oder dem Portemonnaie überein? "
+                       "Hier eingeben, was wirklich da ist – die App trägt den Unterschied als Korrektur ein.")
         kind_menu = ctk.CTkOptionMenu(more, values=list(KINDS.values()), height=30, width=170,
                                       command=lambda label: app.on_account_kind(
                                           account.id, next(k for k, v in KINDS.items() if v == label)))
@@ -363,6 +386,51 @@ class AccountsView(ctk.CTkFrame):
                                 font=ctk.CTkFont(size=13), command=lambda: ArchiveDialog(app, account))
         archive.pack(side="right")
         set_enabled(archive, not single)
+
+
+class ReconcileDialog(Dialog):
+    """Kontostand abgleichen: eingeben, was wirklich auf dem Konto ist – der Unterschied wird eingetragen."""
+
+    def __init__(self, app, account):
+        super().__init__(app, f"{account.name} abgleichen", "420x340")
+        self.account_id = account.id
+        self.now = balance(app.savings, account.id)
+        self.info(f"In der App: {show_chf(self.now)} CHF", bold=True)
+        self.info("Schau in der Bank-App (oder im Portemonnaie), wie viel wirklich da ist, und gib es hier ein.")
+        self.actual_entry = app.make_field(self, "Wirklich auf dem Konto (CHF)", "z.B. 6'095.20")
+        self.actual_entry.bind("<KeyRelease>", lambda event: self.show_difference(), add="+")
+        self.actual_entry.bind("<Return>", lambda event: self.on_save())
+        self.difference = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=390,
+                                       font=ctk.CTkFont(size=14, weight="bold"))
+        self.difference.pack(fill="x", padx=12, pady=(8, 0))
+        self.after(200, self.actual_entry.focus)
+        self.add_buttons("Abgleichen", self.on_save)
+
+    def show_difference(self):
+        """Gleich beim Tippen zeigen, was eingetragen würde."""
+        try:
+            actual = to_number(self.actual_entry.get(), "Betrag")
+        except ValueError:
+            self.difference.configure(text="")
+            return
+        diff = round(actual - self.now, 2)
+        if abs(diff) < 0.005:
+            self.difference.configure(text="✓ Stimmt genau – nichts einzutragen.", text_color=GREEN)
+        elif diff > 0:
+            self.difference.configure(text=f"Es ist {show_chf(diff)} CHF mehr da → Korrektur +{show_chf(diff)}",
+                                      text_color=GREEN)
+        else:
+            self.difference.configure(text=f"Es fehlen {show_chf(-diff)} CHF → Korrektur −{show_chf(-diff)}",
+                                      text_color=ORANGE)
+
+    def on_save(self):
+        self.app.clear_field_error(self.actual_entry)
+        try:
+            self.app.on_reconcile(self.account_id, self.actual_entry.get())
+        except ValueError as error:
+            self.app.show_field_error(self.actual_entry, str(error))
+            return
+        self.destroy()
 
 
 class RenameDialog(Dialog):

@@ -4,12 +4,20 @@ from datetime import date, datetime
 
 
 def to_number(value, field):
-    """Wandelt eine Eingabe in eine Zahl um. Erlaubt auch ein Komma (12,50).
+    """Wandelt eine Eingabe in eine Zahl um. Erlaubt auch ein Komma (12,50) und Schweizer
+    Schreibweisen wie 1'000, 1'000.- oder "50 CHF".
 
     Wirft einen ValueError mit verständlicher Meldung, wenn es keine Zahl ist.
     """
+    text = str(value).strip()
+    if text.upper().endswith("CHF"):
+        text = text[:-3]
+    for mark in ("'", "’", "`", " "):   # Tausender-Trennzeichen
+        text = text.replace(mark, "")
+    if text.endswith((".-", ",-", ".–", ",–")):   # 1000.- = 1000 Franken
+        text = text[:-2]
     try:
-        return float(str(value).strip().replace(",", "."))
+        return float(text.replace(",", "."))
     except ValueError:
         raise ValueError(f"{field} muss eine Zahl sein, nicht '{value}'.") from None
 
