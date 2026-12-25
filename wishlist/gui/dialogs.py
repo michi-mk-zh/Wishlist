@@ -260,47 +260,99 @@ class EntryDialog(Dialog):
 
 
 class EditDialog(Dialog):
-    """Kleines Fenster zum Bearbeiten eines Wunsches."""
+    """Fenster zum Bearbeiten eines Wunsches.
+
+    Aufbau: oben der Name des Wunsches, darunter drei Kästchen (Wunsch · Geschenk · Link) mit den Feldern
+    in zwei Spalten. "Speichern" und "Abbrechen" stehen fest unten – ist der Bildschirm zu klein,
+    scrollt nur der Bereich mit den Feldern.
+    """
+
+    WIDTH, HEIGHT = 600, 790
 
     def __init__(self, app, item):
-        super().__init__(app, "Wunsch bearbeiten", "400x790")
+        scale = ctk.ScalingTracker.get_window_scaling(app) or 1
+        height = int(min(self.HEIGHT, app.winfo_screenheight() / scale - 100))   # nie höher als der Bildschirm
+        super().__init__(app, "Wunsch bearbeiten", f"{self.WIDTH}x{height}")
         self.item_id = item.id
 
-        self.name_entry = app.make_field(self, "Name", "")
+        # Knöpfe zuerst einpacken: dann bekommen sie immer ihren Platz (unten), der Rest scrollt
+        self.add_buttons("Speichern", self.on_save)
+
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.pack(fill="x", padx=16, pady=(14, 4))
+        ctk.CTkLabel(head, text=item.name, font=ctk.CTkFont(size=19, weight="bold"), anchor="w").pack(fill="x")
+        ctk.CTkLabel(head, text="Enter = speichern · Esc = abbrechen", text_color=GREY_TEXT, anchor="w",
+                     font=ctk.CTkFont(size=13)).pack(fill="x")
+
+        body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=6)
+
+        # --- Wunsch ---
+        box = self.section(body, "Wunsch")
+        self.name_entry = app.make_field(box, "Name", "", padx=12)
         self.name_entry.insert(0, item.name)
-        self.price_entry = app.make_field(self, "Preis (CHF)", "")
+        left, right = self.two_columns(box)
+        self.price_entry = app.make_field(left, "Preis (CHF)", "z.B. 24.90", padx=0, wrap=240)
         self.price_entry.insert(0, f"{item.price:.2f}")
-        self.estimated_check = ctk.CTkCheckBox(self, text="Preis ist nur geschätzt (ca.)",
-                                               checkbox_width=20, checkbox_height=20)
+        self.estimated_check = ctk.CTkCheckBox(left, text="nur geschätzt (ca.)", checkbox_width=20, checkbox_height=20)
         if item.estimated:
             self.estimated_check.select()
-        self.estimated_check.pack(anchor="w", padx=10, pady=(8, 0))
-
-        ctk.CTkLabel(self, text="Priorität (1 = am wichtigsten)", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
-        self.priority_switch = ctk.CTkSegmentedButton(self, values=["1", "2", "3", "4", "5"])
+        self.estimated_check.pack(anchor="w", pady=(6, 0))
+        ctk.CTkLabel(right, text="Priorität (1 = am wichtigsten)", text_color=GREY_TEXT).pack(anchor="w", pady=(8, 2))
+        self.priority_switch = ctk.CTkSegmentedButton(right, values=["1", "2", "3", "4", "5"], height=36)
         self.priority_switch.set(str(item.priority))
-        self.priority_switch.pack(fill="x", padx=10)
-
-        self.note_entry = app.make_field(self, "Notiz (optional)", "")
-        self.note_entry.insert(0, item.note)
-        self.link_entry = app.make_field(self, "Link zum Produkt (optional)", "https://…")
-        self.link_entry.insert(0, item.link)
-        ctk.CTkLabel(self, text="Kategorie (optional)", text_color=GREY_TEXT).pack(anchor="w", padx=10, pady=(8, 2))
-        self.category_combo = ctk.CTkComboBox(self, values=app.categories, height=36)
+        self.priority_switch.pack(fill="x")
+        left, right = self.two_columns(box, bottom=12)
+        ctk.CTkLabel(left, text="Kategorie (optional)", text_color=GREY_TEXT).pack(anchor="w", pady=(8, 2))
+        self.category_combo = ctk.CTkComboBox(left, values=app.categories, height=36)
         self.category_combo.set(item.category)
-        self.category_combo.pack(fill="x", padx=10)
-        self.for_entry = app.make_field(self, "Geschenk für wen? (leer = für mich)", "z.B. Mama")
+        self.category_combo.pack(fill="x")
+        self.note_entry = app.make_field(right, "Notiz (optional)", "z.B. rote Farbe", padx=0, wrap=240)
+        self.note_entry.insert(0, item.note)
+
+        # --- Geschenk ---
+        box = self.section(body, "Geschenk (optional)")
+        left, right = self.two_columns(box)
+        self.for_entry = app.make_field(left, "Für wen?", "leer = für mich", padx=0, wrap=240)
         self.for_entry.insert(0, item.for_whom)
-        self.due_entry = app.make_field(self, "Bis wann? (optional)", "TT.MM.JJJJ")
+        self.due_entry = app.make_field(right, "Bis wann?", "TT.MM.JJJJ", padx=0, wrap=240)
         if item.due:
             self.due_entry.insert(0, item.due.strftime("%d.%m.%Y"))
+        ctk.CTkLabel(box, text="Mit Datum erinnert dich die App rechtzeitig (Chip oben).", text_color=GREY_TEXT,
+                     font=ctk.CTkFont(size=13), anchor="w").pack(fill="x", padx=12, pady=(6, 12))
 
-        self.add_buttons("Speichern", self.on_save)
+        # --- Link ---
+        box = self.section(body, "Link zum Produkt (optional)")
+        self.link_entry = app.make_field(box, "Adresse", "https://…", padx=12)
+        self.link_entry.insert(0, item.link)
+        ctk.CTkFrame(box, height=12, fg_color="transparent").pack()
 
         # Enter speichert (Esc schliesst – das macht schon Dialog)
         for entry in (self.name_entry, self.price_entry, self.note_entry, self.link_entry,
                       self.for_entry, self.due_entry):
             entry.bind("<Return>", lambda event: self.on_save())
+        self.after(200, lambda: (self.name_entry.focus(), self.name_entry.icursor("end")))
+
+    @staticmethod
+    def section(parent, title):
+        """Ein Kästchen mit Überschrift; gibt den Rahmen für die Felder zurück."""
+        box = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=10)
+        box.pack(fill="x", padx=4, pady=(8, 2))
+        ctk.CTkLabel(box, text=title, font=ctk.CTkFont(size=15, weight="bold"), anchor="w").pack(
+            fill="x", padx=12, pady=(10, 0))
+        return box
+
+    @staticmethod
+    def two_columns(parent, bottom=0):
+        """Zwei gleich breite Spalten nebeneinander; gibt (links, rechts) zurück."""
+        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=(0, bottom))
+        row.grid_columnconfigure((0, 1), weight=1, uniform="half")
+        left = ctk.CTkFrame(row, fg_color="transparent")
+        left.grid(row=0, column=0, sticky="new", padx=(0, 8))
+        right = ctk.CTkFrame(row, fg_color="transparent")
+        right.grid(row=0, column=1, sticky="new", padx=(8, 0))
+        return left, right
 
     def on_save(self):
         fields = {"Name": self.name_entry, "Preis": self.price_entry, "Datum": self.due_entry,
